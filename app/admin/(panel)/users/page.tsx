@@ -1,182 +1,205 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Search } from "lucide-react";
-import Topbar from "../../../../components/navbar/Topbar";
-import DataTable from "../../../../components/tables/DataTable";
-import Badge from "../../../../components/ui/Badge";
-import { restoreStaff, restoreTenants, useAppSelector } from "../../../../lib/redux-store";
-import { loadAccounts, type TenantAccount } from "../../../../lib/tenantAccounts";
-import { restoreOrders, useOrders } from "../../../../lib/orders";
-import { buildUsers, roles, type PlatformUser, type UserRole } from "../../../../lib/mockUsers";
-import { deleteUser, loadBlocked } from "../../../../lib/userActions";
+import useSWR from "swr";
+import { Search, X } from "lucide-react";
+import Topbar from "@/components/navbar/Topbar";
+import Badge from "@/components/ui/Badge";
+import Button from "@/components/ui/Button";
+import { formatDate } from "@/lib/revenue";
+import {
+  CUSTOMERS_API_URL,
+  requestJson,
+  type CustomerFilter,
+  type CustomersListResponse,
+} from "@/lib/adminCustomers";
 
 const PAGE_SIZE = 10;
 
+const filters: { value: CustomerFilter; label: string }[] = [
+  { value: "all", label: "All customers" },
+  { value: "active", label: "Active" },
+  { value: "blocked", label: "Blocked" },
+];
+
+const EMPTY_COUNTS: Record<CustomerFilter, number> = { all: 0, active: 0, blocked: 0 };
+
+const listFetcher = (url: string) => requestJson<CustomersListResponse>(url);
+
 export default function Users() {
-  const tenants = useAppSelector((state) => state.tenants);
-  const staff = useAppSelector((state) => state.staff);
-  const [customers, setCustomers] = useState<TenantAccount[]>([]);
-  const orders = useOrders();
-  const users = useMemo(() => buildUsers(tenants, staff, customers, orders), [tenants, staff, customers, orders]);
+  const [filter, setFilter] = useState<CustomerFilter>("all");
+  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
 
-  const [blocked, setBlocked] = useState<string[]>([]);
-  const [role, setRole] = useState<UserRole | "all">("all");
-  const [tenant, setTenant] = useState("all");
-  const [query, setQuery] = useState("");
-  const [userToDelete, setUserToDelete] = useState<PlatformUser | null>(null);
-  const [notice, setNotice] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
-
-  const refresh = () => {
-    setCustomers(loadAccounts().filter((a) => a.role === "customer"));
-    setBlocked(loadBlocked());
-  };
-
+  // Search runs on the server, so wait until the admin stops typing.
   useEffect(() => {
-    restoreTenants();
-    restoreStaff();
-    restoreOrders();
-    refresh();
-  }, []);
+    const timer = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
-  // Delete asks first. An owner cannot be deleted here, the message says where to do it.
-  const askDelete = (u: PlatformUser) => {
-    if (u.role === "Owner") {
-      const result = deleteUser(u);
-      if (!result.ok) setNotice({ tone: "warn", text: result.error });
-      return;
-    }
-    setUserToDelete(u);
-  };
+  const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE), filter });
+  if (search) params.set("q", search);
 
-  const confirmDelete = () => {
-    if (!userToDelete) return;
-    const result = deleteUser(userToDelete);
-    setNotice(result.ok ? { tone: "ok", text: `${userToDelete.name} was deleted.` } : { tone: "warn", text: result.error });
-    setUserToDelete(null);
-    refresh();
-  };
-
-  const q = query.trim().toLowerCase();
-  const matches = (u: PlatformUser) =>
-    (tenant === "all" || u.tenant === tenant) && (!q || u.name.toLowerCase().includes(q) || u.mobile.includes(q));
-  const scoped = users.filter(matches);
-  const filtered = scoped.filter((u) => role === "all" || u.role === role);
-
-  const tab = (value: UserRole | "all", label: string) => (
-    <button
-      key={value}
-      type="button"
-      aria-pressed={role === value}
-      onClick={() => setRole(value)}
-      className={`whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition ${role === value ? "bg-orange-50 text-orange-700" : "text-slate-600 hover:bg-slate-50"}`}
-    >
-      {label} <span className="opacity-70">{value === "all" ? scoped.length : scoped.filter((u) => u.role === value).length}</span>
-    </button>
+  const { data, error, isLoading } = useSWR<CustomersListResponse>(
+    `${CUSTOMERS_API_URL}?${params.toString()}`,
+    listFetcher,
+    { revalidateOnFocus: false, keepPreviousData: true },
   );
+
+  const customers = data?.customers ?? [];
+  const counts = data?.counts ?? EMPTY_COUNTS;
+  const hasNextPage = data?.hasNextPage ?? false;
+
+  function changeFilter(next: CustomerFilter) {
+    setFilter(next);
+    setPage(1);
+  }
 
   return (
     <>
-      <Topbar title="Users" subtitle="Everyone on the platform: customers and service centre staff" />
+      <Topbar title="Users" subtitle="Customers who registered in the app" />
       <div className="container">
         <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {tab("all", "All")}
-            {roles.map((r) => tab(r, r === "Customer" ? "Customers" : r === "Staff" ? "Staff" : `${r}s`))}
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <label className="relative block">
-              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search name or mobile"
-                aria-label="Search users"
-                className="input"
-                style={{ width: "auto", paddingLeft: "2.25rem" }}
-              />
-            </label>
-            <select
-              value={tenant}
-              onChange={(e) => setTenant(e.target.value)}
-              aria-label="Filter by tenant"
-              className="input"
-              style={{ width: "auto" }}
-            >
-              <option value="all">All tenants</option>
-              {tenants.map((t) => <option key={t.id}>{t.name}</option>)}
-            </select>
-          </div>
-        </div>
-
-        {notice && (
-          <div
-            role="status"
-            className={`mb-5 flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-semibold ${notice.tone === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}
+          <label htmlFor="customer-filter" className="sr-only">
+            Filter customers
+          </label>
+          <select
+            id="customer-filter"
+            value={filter}
+            onChange={(e) => changeFilter(e.target.value as CustomerFilter)}
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100 lg:hidden"
           >
-            <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="font-black opacity-60 hover:opacity-100">
-              ×
-            </button>
-          </div>
-        )}
+            {filters.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label} ({counts[f.value] ?? 0})
+              </option>
+            ))}
+          </select>
 
-        <DataTable
-          key={role + tenant}
-          pageSize={PAGE_SIZE}
-          exportName="users"
-          headers={["ID", "Name", "Role", "Mobile", "Tenant / Centre", "Status", "Action"]}
-          rows={filtered.map((u) => [
-            <span key="id" className="font-mono text-xs">{u.id}</span>,
-            <b key="n">{u.name}</b>,
-            <Badge key="r" tone={u.role === "Customer" ? "blue" : u.role === "Owner" ? "yellow" : "gray"}>{u.role}</Badge>,
-            u.mobile,
-            u.tenant,
-            <Badge key="s" tone={blocked.includes(u.id) ? "red" : "green"}>{blocked.includes(u.id) ? "Blocked" : "Active"}</Badge>,
-            <div key="a" className="flex flex-nowrap items-center gap-2 whitespace-nowrap *:shrink-0">
-              <Link
-                href={`/admin/users/${encodeURIComponent(u.id)}`}
-                className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold !text-white hover:bg-slate-700"
+          <div className="hidden flex-wrap items-center gap-1.5 lg:flex" aria-label="Customer filters">
+            {filters.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                aria-pressed={filter === f.value}
+                onClick={() => changeFilter(f.value)}
+                className={`whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                  filter === f.value ? "bg-orange-50 text-orange-700" : "text-slate-600 hover:bg-slate-50"
+                }`}
               >
-                Edit details
-              </Link>
+                {f.label} <span className="opacity-70">{counts[f.value] ?? 0}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full min-w-[230px] sm:w-72">
+            <Search
+              size={15}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search name, mobile or email"
+              aria-label="Search name, mobile or email"
+              maxLength={50}
+              className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+            />
+            {searchInput && (
               <button
                 type="button"
-                onClick={() => askDelete(u)}
-                aria-label={`Delete ${u.name}`}
-                className="rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50"
+                onClick={() => setSearchInput("")}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
-                Delete
+                <X size={14} />
               </button>
-            </div>,
-          ])}
-        />
-        {filtered.length === 0 && (
-          <p className="py-10 text-center text-sm text-slate-500">
-            {users.length === 0 ? "No users yet. They appear here as tenants are created, staff are added and customers register." : "No users match your search."}
-          </p>
-        )}
-      </div>
-
-      {userToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div role="dialog" aria-modal="true" aria-label="Delete confirmation" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-900">Delete user</h3>
-            <p className="mt-2 text-sm text-slate-600">
-              Are you sure you want to delete <strong className="text-slate-900">{userToDelete.name}</strong> ({userToDelete.role})? Their login will be removed. This cannot be undone.
-            </p>
-            <div className="mt-6 flex items-center justify-end gap-3">
-              <button type="button" onClick={() => setUserToDelete(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                Cancel
-              </button>
-              <button type="button" onClick={confirmDelete} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700">
-                Delete user
-              </button>
-            </div>
+            )}
           </div>
         </div>
-      )}
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800"
+          >
+            {error instanceof Error ? error.message : "Failed to load customers from server."}
+          </div>
+        )}
+
+        <div className="min-w-0 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Mobile</th>
+                <th className="px-4 py-3">Email</th>
+                <th className="px-4 py-3">Vehicles</th>
+                <th className="px-4 py-3">Joined</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {customers.map((customer) => (
+                <tr key={customer.id} className="border-b border-slate-100">
+                  <td className="px-4 py-3 font-bold">{customer.name}</td>
+                  <td className="px-4 py-3">{customer.mobile}</td>
+                  <td className="break-all px-4 py-3">{customer.email || "—"}</td>
+                  <td className="px-4 py-3">{customer.vehicleCount}</td>
+                  <td className="px-4 py-3">{formatDate(customer.createdAt.slice(0, 10))}</td>
+                  <td className="px-4 py-3">
+                    <Badge tone={customer.blocked ? "red" : "green"}>
+                      {customer.blocked ? "Blocked" : "Active"}
+                    </Badge>
+                  </td>
+                  <td className="px-4 py-3">
+                    <Link
+                      href={`/admin/users/${encodeURIComponent(customer.id)}`}
+                      className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold !text-white hover:bg-slate-700"
+                    >
+                      View
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {isLoading && customers.length === 0 ? (
+            <p className="py-10 text-center text-sm font-semibold text-slate-500">Loading customers...</p>
+          ) : (
+            customers.length === 0 &&
+            !error && (
+              <p className="py-10 text-center text-sm text-slate-500">
+                {search
+                  ? "No customers match your search."
+                  : counts.all === 0
+                    ? "No customers yet. They appear here when someone registers in the app."
+                    : "No customers match this filter."}
+              </p>
+            )
+          )}
+        </div>
+
+        <div className="mt-4 flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-600">Page {page}</span>
+          <div className="flex items-center gap-2">
+            <Button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+              Previous
+            </Button>
+            <Button type="button" disabled={!hasNextPage} onClick={() => setPage((p) => p + 1)}>
+              Next
+            </Button>
+          </div>
+        </div>
+      </div>
     </>
   );
 }

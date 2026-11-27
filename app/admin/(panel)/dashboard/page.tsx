@@ -1,205 +1,324 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import useSWR from "swr";
 import {
   Activity,
-  ArrowRight,
+  AlertTriangle,
   Building2,
-  CheckCircle2,
   Clock,
   IndianRupee,
   Users,
 } from "lucide-react";
 import Topbar from "../../../../components/navbar/Topbar";
 import Badge from "../../../../components/ui/Badge";
-import { formatINR } from "../../../../lib/revenue";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const API = `${process.env.NEXT_PUBLIC_APP_URL}`;
-
-type DashboardKpis = {
+type DashboardStats = {
   totalTenants: number;
   activeTenants: number;
   suspendedTenants: number;
-  expiringSoon: number;
+  expiringIn30Days: number;
   platformUsers: number;
   revenueThisMonth: number;
 };
 
-type AttentionTenant = {
+type AttentionItem = {
+  id: string;
+  tenantName: string;
+  planName: string;
+  expiresInLabel: string;
+};
+
+type RecentTenantItem = {
   id: string;
   name: string;
-  plan: string;
-  status: "Active" | "Suspended";
-  subscriptionExpiresAt: string;
+  ownerName: string;
+  joinedLabel: string;
+  status: string;
 };
 
-type RecentTenant = {
-  id: string;
-  name: string;
-  owner: string;
-  status: "Active" | "Suspended";
-  createdAt: string;
+type RawDashboardResponse = {
+  kpis?: {
+    totalTenants?: number;
+    activeTenants?: number;
+    suspendedTenants?: number;
+    expiringSoon?: number;
+    expiringIn30Days?: number;
+    platformUsers?: number;
+    revenueThisMonth?: number;
+  };
+  stats?: Partial<DashboardStats> & { expiringSoon?: number };
+  attention?: Array<{
+    id?: string;
+    tenantName?: string;
+    name?: string;
+    planName?: string;
+    plan?: string;
+    expiresInLabel?: string;
+    subscriptionExpiresAt?: string;
+  }>;
+  recent?: Array<{
+    id?: string;
+    name?: string;
+    ownerName?: string;
+    owner?: string;
+    joinedLabel?: string;
+    createdAt?: string;
+    status?: string;
+  }>;
+  recentTenants?: Array<{
+    id?: string;
+    name?: string;
+    ownerName?: string;
+    owner?: string;
+    joinedLabel?: string;
+    createdAt?: string;
+    status?: string;
+  }>;
 };
 
-type DashboardApiResponse = {
-  kpis?: DashboardKpis;
-  attention?: AttentionTenant[];
-  recent?: RecentTenant[];
-  error?: string;
-};
-
-type KpiCardConfig = {
-  key: string;
-  label: string;
-  value: string | number;
-  accentHex: string;
-  iconWrapClass: string;
-  barClass: string;
-  icon: "building" | "check" | "activity" | "clock" | "users" | "rupee";
-};
-
-function parseDateMs(value: string | null | undefined): number | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
-    ? `${trimmed}T00:00:00`
-    : trimmed;
-  const ms = new Date(normalized).getTime();
-  return Number.isNaN(ms) ? null : ms;
-}
-
-function formatDate(value: string | null | undefined): string {
-  const ms = parseDateMs(value);
-  if (ms === null) return "—";
-  return new Date(ms).toLocaleDateString("en-IN", {
+function formatJoinedLabel(createdAt?: string, fallbackLabel?: string): string {
+  if (fallbackLabel && fallbackLabel.trim()) return fallbackLabel.trim();
+  if (!createdAt) return "";
+  const parsed = new Date(createdAt);
+  if (Number.isNaN(parsed.getTime())) return createdAt;
+  const formatted = parsed.toLocaleDateString("en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
+    timeZone: "Asia/Kolkata",
   });
+  return `joined ${formatted}`;
 }
 
-function daysUntilExpiry(expiresAt: string, nowMs: number): number | null {
-  const expMs = parseDateMs(expiresAt);
-  if (expMs === null) return null;
-  return Math.ceil((expMs - nowMs) / DAY_MS);
-}
-
-function renderKpiIcon(icon: KpiCardConfig["icon"]) {
-  switch (icon) {
-    case "building":
-      return <Building2 size={20} aria-hidden />;
-    case "check":
-      return <CheckCircle2 size={20} aria-hidden />;
-    case "activity":
-      return <Activity size={20} aria-hidden />;
-    case "clock":
-      return <Clock size={20} aria-hidden />;
-    case "users":
-      return <Users size={20} aria-hidden />;
-    case "rupee":
-      return <IndianRupee size={20} aria-hidden />;
-  }
-}
-
-async function fetchDashboard([, baseUrl]: readonly [string, string]): Promise<DashboardApiResponse> {
-  const res = await fetch(`${baseUrl}/api/admin/dashboard`, {
-    method: "GET",
-    cache: "no-store",
+function formatExpiresLabel(expiresAt?: string, fallbackLabel?: string): string {
+  if (fallbackLabel && fallbackLabel.trim()) return fallbackLabel.trim();
+  if (!expiresAt) return "Expiring soon";
+  const parsed = new Date(expiresAt);
+  if (Number.isNaN(parsed.getTime())) return "Expiring soon";
+  const formatted = parsed.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
   });
-  const raw: unknown = await res.json().catch(() => null);
-  const data = (raw && typeof raw === "object" ? raw : null) as DashboardApiResponse | null;
-
-  if (!res.ok || !data?.kpis) {
-    throw new Error(data?.error ?? "Unable to load dashboard data.");
-  }
-
-  return data;
+  return `Expires ${formatted}`;
 }
 
-export default function Dashboard() {
-  const [nowMs, setNowMs] = useState<number | null>(null);
+function CountUpNumber({
+  value,
+  prefix = "",
+  duration = 750,
+}: {
+  value: number;
+  prefix?: string;
+  duration?: number;
+}) {
+  const [displayValue, setDisplayValue] = useState(0);
 
   useEffect(() => {
-    setNowMs(Date.now());
+    const target = Number.isFinite(value) ? value : 0;
+    if (target === 0) {
+      setDisplayValue(0);
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(elapsed / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplayValue(Math.round(target * eased));
+
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        setDisplayValue(target);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [value, duration]);
+
+  return (
+    <span>
+      {prefix}
+      {displayValue.toLocaleString("en-IN")}
+    </span>
+  );
+}
+
+const API = process.env.NEXT_PUBLIC_APP_URL ?? "";
+
+export default function AdminDashboardPage() {
+  const [stats, setStats] = useState<DashboardStats>({
+    totalTenants: 0,
+    activeTenants: 0,
+    suspendedTenants: 0,
+    expiringIn30Days: 0,
+    platformUsers: 0,
+    revenueThisMonth: 0,
+  });
+
+  const [attentionItems, setAttentionItems] = useState<AttentionItem[]>([]);
+  const [recentTenants, setRecentTenants] = useState<RecentTenantItem[]>([]);
+
+  const loadDashboard = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const token =
+        typeof window !== "undefined" ? localStorage.getItem("token") : null;
+
+      const res = await fetch(`${API}/api/admin/dashboard`, {
+        method: "GET",
+        cache: "no-store",
+        credentials: "include",
+        signal,
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      if (!res.ok) return;
+
+      const raw: unknown = await res.json().catch(() => null);
+      if (!raw || typeof raw !== "object" || signal?.aborted) return;
+
+      const data = raw as RawDashboardResponse;
+      const sourceStats = data.kpis ?? data.stats;
+
+      if (sourceStats && typeof sourceStats === "object") {
+        setStats((prev) => ({
+          totalTenants: Number(sourceStats.totalTenants ?? prev.totalTenants) || 0,
+          activeTenants: Number(sourceStats.activeTenants ?? prev.activeTenants) || 0,
+          suspendedTenants:
+            Number(sourceStats.suspendedTenants ?? prev.suspendedTenants) || 0,
+          expiringIn30Days:
+            Number(
+              sourceStats.expiringIn30Days ??
+                sourceStats.expiringSoon ??
+                prev.expiringIn30Days
+            ) || 0,
+          platformUsers: Number(sourceStats.platformUsers ?? prev.platformUsers) || 0,
+          revenueThisMonth:
+            Number(sourceStats.revenueThisMonth ?? prev.revenueThisMonth) || 0,
+        }));
+      }
+
+      if (Array.isArray(data.attention)) {
+        setAttentionItems(
+          data.attention.map((item, idx) => ({
+            id: item.id ?? `att_${idx}`,
+            tenantName: item.tenantName ?? item.name ?? "Unknown Centre",
+            planName: item.planName ?? item.plan ?? "",
+            expiresInLabel: formatExpiresLabel(
+              item.subscriptionExpiresAt,
+              item.expiresInLabel
+            ),
+          }))
+        );
+      }
+
+      const rawRecent = Array.isArray(data.recent)
+        ? data.recent
+        : Array.isArray(data.recentTenants)
+          ? data.recentTenants
+          : null;
+
+      if (rawRecent) {
+        setRecentTenants(
+          rawRecent.map((tenant, idx) => ({
+            id: tenant.id ?? `rec_${idx}`,
+            name: tenant.name ?? "Unknown Centre",
+            ownerName: tenant.ownerName ?? tenant.owner ?? "",
+            joinedLabel: formatJoinedLabel(tenant.createdAt, tenant.joinedLabel),
+            status: tenant.status ?? "Active",
+          }))
+        );
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+    }
   }, []);
 
-  const { data, error, isLoading } = useSWR<DashboardApiResponse, Error>(
-    ["admin-dashboard", API] as const,
-    fetchDashboard,
-    {
-      revalidateOnFocus: false,
-      revalidateOnMount: true,
-      revalidateOnReconnect: false,
-    }
-  );
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadDashboard(controller.signal);
 
-  const kpis = data?.kpis ?? null;
-  const attention = Array.isArray(data?.attention) ? data.attention : [];
-  const recent = Array.isArray(data?.recent) ? data.recent : [];
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void loadDashboard();
+      }
+    };
 
-  const cards: KpiCardConfig[] = [
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
+  }, [loadDashboard]);
+
+  const cards = [
     {
-      key: "totalTenants",
       label: "Total tenants",
-      value: isLoading && !kpis ? "–" : (kpis?.totalTenants ?? 0),
-      accentHex: "#4f46e5",
-      iconWrapClass: "bg-indigo-50 text-indigo-600 ring-1 ring-indigo-200",
-      barClass: "bg-indigo-600",
-      icon: "building",
+      value: stats.totalTenants,
+      prefix: "",
+      icon: Building2,
+      accentBorder: "border-l-4 border-l-slate-800 hover:border-slate-300",
+      iconWrap: "bg-slate-100 text-slate-700",
+      barColor: "bg-slate-800",
     },
     {
-      key: "activeTenants",
       label: "Active tenants",
-      value: isLoading && !kpis ? "–" : (kpis?.activeTenants ?? 0),
-      accentHex: "#059669",
-      iconWrapClass: "bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200",
-      barClass: "bg-emerald-600",
-      icon: "check",
+      value: stats.activeTenants,
+      prefix: "",
+      icon: Activity,
+      accentBorder: "border-l-4 border-l-emerald-500 hover:border-emerald-300",
+      iconWrap: "bg-emerald-50 text-emerald-600",
+      barColor: "bg-emerald-500",
     },
     {
-      key: "suspendedTenants",
       label: "Suspended",
-      value: isLoading && !kpis ? "–" : (kpis?.suspendedTenants ?? 0),
-      accentHex: "#e11d48",
-      iconWrapClass: "bg-rose-50 text-rose-600 ring-1 ring-rose-200",
-      barClass: "bg-rose-600",
-      icon: "activity",
+      value: stats.suspendedTenants,
+      prefix: "",
+      icon: AlertTriangle,
+      accentBorder: "border-l-4 border-l-rose-500 hover:border-rose-300",
+      iconWrap: "bg-rose-50 text-rose-600",
+      barColor: "bg-rose-500",
     },
     {
-      key: "expiringSoon",
       label: "Expiring in 30 days",
-      value: isLoading && !kpis ? "–" : (kpis?.expiringSoon ?? 0),
-      accentHex: "#d97706",
-      iconWrapClass: "bg-amber-50 text-amber-600 ring-1 ring-amber-200",
-      barClass: "bg-amber-500",
-      icon: "clock",
+      value: stats.expiringIn30Days,
+      prefix: "",
+      icon: Clock,
+      accentBorder: "border-l-4 border-l-amber-500 hover:border-amber-300",
+      iconWrap: "bg-amber-50 text-amber-600",
+      barColor: "bg-amber-500",
     },
     {
-      key: "platformUsers",
       label: "Platform users",
-      value:
-        isLoading && !kpis
-          ? "–"
-          : Number(kpis?.platformUsers ?? 0).toLocaleString("en-IN"),
-      accentHex: "#0284c7",
-      iconWrapClass: "bg-sky-50 text-sky-600 ring-1 ring-sky-200",
-      barClass: "bg-sky-600",
-      icon: "users",
+      value: stats.platformUsers,
+      prefix: "",
+      icon: Users,
+      accentBorder: "border-l-4 border-l-sky-500 hover:border-sky-300",
+      iconWrap: "bg-sky-50 text-sky-600",
+      barColor: "bg-sky-500",
     },
     {
-      key: "revenueThisMonth",
       label: "Revenue this month",
-      value:
-        isLoading && !kpis
-          ? "–"
-          : formatINR(Number(kpis?.revenueThisMonth ?? 0)),
-      accentHex: "#ea580c",
-      iconWrapClass: "bg-orange-50 text-orange-600 ring-1 ring-orange-200",
-      barClass: "bg-orange-600",
-      icon: "rupee",
+      value: stats.revenueThisMonth,
+      prefix: "₹",
+      icon: IndianRupee,
+      accentBorder: "border-l-4 border-l-orange-500 hover:border-orange-300",
+      iconWrap: "bg-orange-50 text-orange-600",
+      barColor: "bg-orange-500",
     },
   ];
 
@@ -210,151 +329,135 @@ export default function Dashboard() {
         subtitle="Service centres, subscriptions and revenue at a glance"
       />
 
-      <div className="container space-y-7">
-        {error && !kpis && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"
-          >
-            {error.message}
-          </div>
-        )}
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {cards.map((c) => (
-            <div
-              key={c.key}
-              style={{
-                borderLeftWidth: "4px",
-                borderLeftStyle: "solid",
-                borderLeftColor: c.accentHex,
-              }}
-              className="card flex items-start justify-between gap-4 p-5"
-            >
-              <div>
-                <p className="text-sm font-medium text-slate-500">{c.label}</p>
-                <p className="mt-2 text-2xl font-black tracking-tight text-slate-900">
-                  {c.value}
-                </p>
-              </div>
-              <div className="flex flex-col items-center gap-1.5">
-                <span
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl ${c.iconWrapClass}`}
-                >
-                  {renderKpiIcon(c.icon)}
-                </span>
-                <span aria-hidden className={`h-1.5 w-6 rounded-full ${c.barClass}`} />
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="grid gap-6 xl:grid-cols-2">
-          <section className="card overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-5">
-              <div>
-                <h2 className="text-lg font-black text-slate-900">
-                  Subscriptions needing attention
-                </h2>
-                <p className="muted mt-1 text-sm">
-                  Expired or ending within 30 days
-                </p>
-              </div>
-              <Link
-                href="/admin/tenants"
-                className="inline-flex items-center gap-2 text-sm font-bold text-orange-600 hover:text-orange-700"
+      <div className="container space-y-6 pb-10">
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {cards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <div
+                key={card.label}
+                className={`group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-200 ease-out hover:-translate-y-1 hover:shadow-lg ${card.accentBorder}`}
               >
-                Manage <ArrowRight size={16} />
-              </Link>
-            </div>
-
-            <div className="divide-y divide-slate-100">
-              {!isLoading && attention.length === 0 && (
-                <p className="px-6 py-6 text-sm text-slate-500">
-                  All subscriptions are healthy.
-                </p>
-              )}
-
-              {attention.map((tenant) => {
-                const left =
-                  nowMs !== null
-                    ? daysUntilExpiry(tenant.subscriptionExpiresAt, nowMs)
-                    : null;
-                const isExpired = left !== null && left < 0;
-                const badgeTone = isExpired ? "red" : "yellow";
-                const badgeText =
-                  left === null
-                    ? formatDate(tenant.subscriptionExpiresAt)
-                    : left < 0
-                      ? `Expired ${Math.abs(left)} day${Math.abs(left) === 1 ? "" : "s"} ago`
-                      : left === 0
-                        ? "Ends today"
-                        : `${left} day${left === 1 ? "" : "s"} left`;
-
-                return (
-                  <div
-                    key={tenant.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
-                  >
-                    <div className="min-w-40">
-                      <p className="font-bold text-slate-900">{tenant.name}</p>
-                      <p className="mt-1 text-sm text-slate-500">
-                        {tenant.plan || "Plan"} · ends{" "}
-                        {formatDate(tenant.subscriptionExpiresAt)}
-                      </p>
-                    </div>
-                    <Badge tone={badgeTone}>{badgeText}</Badge>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="card overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-5">
-              <div>
-                <h2 className="text-lg font-black text-slate-900">
-                  Recently added tenants
-                </h2>
-                <p className="muted mt-1 text-sm">
-                  Latest service centres on the platform
-                </p>
-              </div>
-              <Link
-                href="/admin/tenants"
-                className="inline-flex items-center gap-2 text-sm font-bold text-orange-600 hover:text-orange-700"
-              >
-                All tenants <ArrowRight size={16} />
-              </Link>
-            </div>
-
-            <div className="divide-y divide-slate-100">
-              {!isLoading && recent.length === 0 && (
-                <p className="px-6 py-6 text-sm text-slate-500">
-                  No service centres added yet.
-                </p>
-              )}
-
-              {recent.map((tenant) => (
-                <div
-                  key={tenant.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
-                >
-                  <div className="min-w-40">
-                    <p className="font-bold text-slate-900">{tenant.name}</p>
-                    <p className="mt-1 text-sm text-slate-500">
-                      {tenant.owner || "—"} · joined{" "}
-                      {formatDate(tenant.createdAt)}
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-500 transition-colors duration-200 group-hover:text-slate-700">
+                      {card.label}
+                    </p>
+                    <p className="mt-2 text-3xl font-black tracking-tight text-slate-900">
+                      <CountUpNumber value={card.value} prefix={card.prefix} />
                     </p>
                   </div>
-                  <Badge tone={tenant.status === "Active" ? "green" : "gray"}>
+
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105 ${card.iconWrap}`}
+                  >
+                    <Icon size={20} />
+                  </div>
+                </div>
+
+                <div className="mt-4 h-1 w-12 overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className={`h-full w-full origin-left scale-x-50 transition-transform duration-300 group-hover:scale-x-100 ${card.barColor}`}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm transition-colors duration-200 hover:border-slate-300">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                Subscriptions needing attention
+              </h3>
+              <p className="text-sm text-slate-500">
+                Expired or ending within 30 days
+              </p>
+            </div>
+
+            <Link
+              href="/admin/tenants?filter=expiring"
+              className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-sm font-bold text-orange-600 transition hover:bg-orange-50 hover:text-orange-700"
+            >
+              Manage →
+            </Link>
+          </div>
+
+          <div className="mt-4">
+            {attentionItems.length === 0 ? (
+              <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500">
+                All subscriptions are healthy.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {attentionItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between rounded-lg px-2 py-3 transition hover:bg-slate-50/70"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">
+                        {item.tenantName}
+                      </p>
+                      <p className="text-xs text-slate-500">{item.planName}</p>
+                    </div>
+                    <Badge tone="yellow">{item.expiresInLabel}</Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm transition-colors duration-200 hover:border-slate-300">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">
+                Recently added tenants
+              </h3>
+              <p className="text-sm text-slate-500">
+                Latest service centres on the platform
+              </p>
+            </div>
+
+            <Link
+              href="/admin/tenants?sort=newest"
+              className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-sm font-bold text-orange-600 transition hover:bg-orange-50 hover:text-orange-700"
+            >
+              All tenants →
+            </Link>
+          </div>
+
+          <div className="mt-4 divide-y divide-slate-100">
+            {recentTenants.length === 0 ? (
+              <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500">
+                No recent tenants found.
+              </p>
+            ) : (
+              recentTenants.map((tenant) => (
+                <div
+                  key={tenant.id}
+                  className="flex items-center justify-between gap-4 rounded-lg px-2 py-3.5 transition hover:bg-slate-50"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">
+                      {tenant.name}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {tenant.ownerName}
+                      {tenant.joinedLabel ? ` · ${tenant.joinedLabel}` : ""}
+                    </p>
+                  </div>
+
+                  <Badge tone={tenant.status === "Active" ? "green" : "red"}>
                     {tenant.status}
                   </Badge>
                 </div>
-              ))}
-            </div>
-          </section>
-        </div>
+              ))
+            )}
+          </div>
+        </section>
       </div>
     </>
   );

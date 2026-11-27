@@ -12,10 +12,10 @@ import LocationPicker, {
   type PickedLocation,
 } from "../../components/map/LocationPicker";
 import { isEmail, isMobile } from "../../lib/validators";
-import { createAccount } from "../../lib/tenantAccounts";
+import { roleRoutes, saveSession } from "../../lib/auth";
+import { saveServerAccount } from "../../lib/tenantAccounts";
 import { createCustomerProfile } from "../../lib/customerProfile";
 import { saveLocationFor } from "../../lib/customerLocation";
-import { isMobileRegistered } from "../../lib/mobileRegistry";
 
 const stepTitles = ["Your details", "Your address"];
 
@@ -45,12 +45,8 @@ export default function Register() {
       if (name.trim().length < 2) return setError("Enter your full name.");
       if (!isMobile(mobile))
         return setError("Enter a valid 10-digit mobile number.");
-      if (isMobileRegistered(mobile))
-        return setError(
-          "This mobile number is already registered. Please sign in.",
-        );
-      if (password.length < 6)
-        return setError("Password must be at least 6 characters.");
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password))
+        return setError("Password must be at least 8 characters and include a letter and a number.");
       if (email && !isEmail(email))
         return setError("Enter a valid email address or leave it empty.");
       if (age && (Number(age) < 14 || Number(age) > 100))
@@ -66,37 +62,49 @@ export default function Register() {
     }
     if (house.trim().length < 2)
       return setError("Enter your house / flat / building details.");
-    if (isMobileRegistered(mobile))
-      return setError(
-        "This mobile number is already registered. Please sign in.",
-      );
-
     setError("");
     setLoading(true);
-    // Demo only: the account and profile are saved in this browser. The backend will do this later.
-    await createAccount({
-      mobile,
-      email: email.trim() || undefined,
-      name: name.trim(),
-      role: "customer",
-      tenantId: "",
-      password,
-      mustChangePassword: false,
-    });
-    createCustomerProfile({
-      fullName: name.trim(),
-      mobile,
-      email: email.trim(),
-      age,
-      gender,
-      address: house.trim(),
-      city: location.city || "",
-      state: location.state || "",
-      pincode: location.pincode || "",
-    });
-    saveLocationFor(mobile, location);
-    setLoading(false);
-    setDone(true);
+    try {
+      const res = await fetch("/api/customer/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          mobile,
+          password,
+          email: email.trim(),
+          homeAddress: `${house.trim()}, ${location.address}`,
+          homeLat: location.lat,
+          homeLng: location.lng,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        setError(data?.error ?? "Could not create your account. Please try again.");
+        return;
+      }
+
+      // Server ne account banake login bhi kar diya. Age, gender, city jaisi optional details abhi sirf is browser ke profile me rehti hain.
+      saveSession("customer");
+      saveServerAccount({ mobile, name: name.trim(), email: email.trim(), role: "customer", tenantId: "" });
+      createCustomerProfile({
+        fullName: name.trim(),
+        mobile,
+        email: email.trim(),
+        age,
+        gender,
+        address: house.trim(),
+        city: location.city || "",
+        state: location.state || "",
+        pincode: location.pincode || "",
+      });
+      saveLocationFor(mobile, location);
+      setDone(true);
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -110,11 +118,11 @@ export default function Register() {
               </div>
               <h1 className="mt-5 text-2xl font-black">Account created</h1>
               <p className="muted mx-auto mt-2 max-w-md text-sm">
-                Welcome, {name.split(" ")[0]}! Sign in to book your first
-                service.
+                Welcome, {name.split(" ")[0]}! You are signed in. Book your
+                first service.
               </p>
-              <Button className="mt-7" onClick={() => router.push("/login")}>
-                Go to login <ArrowRight size={17} />
+              <Button className="mt-7" onClick={() => router.push(roleRoutes.customer)}>
+                Go to dashboard <ArrowRight size={17} />
               </Button>
             </div>
           ) : (
@@ -186,7 +194,7 @@ export default function Register() {
                         maxLength={32}
                         required
                         label="Create password *"
-                        placeholder="At least 6 characters"
+                        placeholder="8+ characters, with a letter and a number"
                         autoComplete="new-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}

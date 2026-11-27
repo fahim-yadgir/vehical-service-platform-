@@ -38,8 +38,10 @@ export function clearSession() {
   }
 }
 export async function signOut() {
+  // Customer aur baaki roles ki cookie alag hai, isliye logout bhi alag endpoint se.
+  const url = getSessionRole() === "customer" ? "/api/customer/auth/logout" : "/api/auth/logout";
   try {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await fetch(url, { method: "POST" });
   } catch {
     // network fail hone par bhi local session saaf karo
   }

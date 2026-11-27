@@ -10,7 +10,10 @@ import { hashPassword } from "@/backend/utils/password";
 
 // Pehle trim aur lowercase, phir email check
 const emailField = z.string().trim().toLowerCase().max(100).pipe(z.email());
-const idSchema = z.uuid();
+const idSchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9A-Za-z_-]{6}$/, "Invalid tenant id");
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const pincodeField = z.string().trim().regex(/^\d{6}$/).or(z.literal(""));
 
@@ -71,6 +74,31 @@ const listQuerySchema = z.object({
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NO_STORE = { "Cache-Control": "no-store" };
+
+const TENANT_ID_CHARS =
+  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+
+function generateTenantId(length = 6): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let result = "";
+  for (let i = 0; i < length; i++) {
+    result += TENANT_ID_CHARS[bytes[i] & 63];
+  }
+  return result;
+}
+
+async function createUniqueTenantId(db: D1Database): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateTenantId(6);
+    const existing = await db
+      .prepare("SELECT id FROM tenants WHERE id = ? LIMIT 1")
+      .bind(candidate)
+      .first<{ id: string }>();
+    if (!existing) return candidate;
+  }
+  throw new Error("Unable to generate a unique 6-character tenant ID");
+}
 
 const TEMP_PASSWORD_CHARS =
   "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$%";
@@ -164,7 +192,7 @@ export async function createTenant(request: NextRequest): Promise<NextResponse> 
   const passwordHash = await hashPassword(temporaryPassword);
 
   // 4. IDs, time aur subscription expiry
-  const tenantId = crypto.randomUUID();
+  const tenantId = await createUniqueTenantId(db);
   const ownerId = crypto.randomUUID();
   const subscriptionId = crypto.randomUUID();
   const nowDate = new Date();
@@ -412,6 +440,7 @@ export async function tenantsDetails(request: NextRequest): Promise<NextResponse
     );
   }
 }
+
 /* ------------------------------------------------------------------ */
 /* GET /api/admin/tenants/[id]                                         */
 /* ------------------------------------------------------------------ */
@@ -478,7 +507,7 @@ async function loadTenantDetail(db: D1Database, id: string) {
          ORDER BY ends_on DESC, starts_on DESC, id DESC
          LIMIT 1
        )
-      WHERE t.id = ? AND t.deleted_at IS NULL`
+       WHERE t.id = ? AND t.deleted_at IS NULL`
     )
     .bind(id)
     .first<TenantDetailRow>();
@@ -602,7 +631,7 @@ export async function updateTenant(request: NextRequest, id: string): Promise<Ne
        FROM tenants t
        LEFT JOIN users u ON u.id = t.owner_user_id
        LEFT JOIN tenant_profiles tp ON tp.tenant_id = t.id
-        WHERE t.id = ? AND t.deleted_at IS NULL`
+       WHERE t.id = ? AND t.deleted_at IS NULL`
     )
     .bind(parsedId.data)
     .first<ExistingTenantRow>();
@@ -787,7 +816,7 @@ export async function updateTenant(request: NextRequest, id: string): Promise<Ne
   try {
     await db.batch(statements);
   } catch (err) {
-    // Do requests ek saath aayein to upar ka check dono nikal jata hai, yahan database rok leta hai
+    // Do requests ek saath aayein to pehla check dono nikal jata hai, yahan database rok leta hai
     const message = err instanceof Error ? err.message : "";
     if (message.includes("UNIQUE constraint failed")) {
       const text = message.includes("users.email")
@@ -878,7 +907,7 @@ export async function resetTenantPassword(request: NextRequest, id: string): Pro
       `SELECT u.id, u.name, u.mobile
        FROM tenants t
        JOIN users u ON u.id = t.owner_user_id
-        WHERE t.id = ? AND t.deleted_at IS NULL`
+       WHERE t.id = ? AND t.deleted_at IS NULL`
     )
     .bind(parsedId.data)
     .first<{ id: string; name: string; mobile: string }>();

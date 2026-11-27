@@ -7,7 +7,7 @@ import Topbar from "../../../components/navbar/Topbar";
 import Button from "../../../components/ui/Button";
 import ChangePasswordCard from "../../../components/auth/ChangePasswordCard";
 import { clearOwnerTenantId, useOwnerSubscription } from "../../../lib/ownerTenant";
-import { clearSession } from "../../../lib/auth";
+import { signOut } from "../../../lib/auth";
 import { getSessionAccount, updateAccountProfile, type TenantAccount } from "../../../lib/tenantAccounts";
 import { useOwnerProfile } from "../../../lib/ownerProfile";
 import { restoreStaff, store, useAppSelector } from "../../../lib/redux-store";
@@ -66,8 +66,8 @@ export default function ManagerProfilePage() {
     setSaved(true);
   };
 
-  const logout = () => {
-    clearSession();
+  const logout = async () => {
+    await signOut();
     clearOwnerTenantId();
     router.replace("/login");
   };

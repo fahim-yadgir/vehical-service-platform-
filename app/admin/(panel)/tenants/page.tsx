@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
+import { Search, X } from "lucide-react";
 import Topbar from "../../../../components/navbar/Topbar";
 import Badge from "../../../../components/ui/Badge";
 import Button from "../../../../components/ui/Button";
@@ -11,7 +12,7 @@ import AddTenantForm, {
 } from "../../../../components/admin/AddTenantForm";
 import WhatsAppCredentialsModal from "../../../../components/admin/WhatsAppCredentialsModal";
 import { generateTempPassword } from "../../../../lib/tempPassword";
-import { formatDate, ymd } from "../../../../lib/revenue";
+import { formatDate } from "../../../../lib/revenue";
 import { createAccount } from "../../../../lib/tenantAccounts";
 import {
   restoreStaff,
@@ -110,6 +111,7 @@ export default function Tenants() {
   const staff = useAppSelector((state) => state.staff);
   const selectedFilter = useAppSelector((state) => state.tenantFilter);
   const [page, setPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState("");
   const [showTenantForm, setShowTenantForm] = useState(false);
   const [credentials, setCredentials] = useState<{
     owner: string;
@@ -137,6 +139,23 @@ export default function Tenants() {
   const counts = data?.counts ?? EMPTY_COUNTS;
   const hasNextPage = data?.hasNextPage ?? false;
 
+  const filteredTenants = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const digits = searchQuery.replace(/\D/g, "");
+
+    if (!q && !digits) return tenants;
+
+    return tenants.filter((tenant) => {
+      const tenantMatch = (tenant.name ?? "").toLowerCase().includes(q);
+      const ownerMatch = (tenant.owner ?? "").toLowerCase().includes(q);
+      const mobileMatch = digits
+        ? (tenant.mobile ?? "").replace(/\D/g, "").includes(digits)
+        : (tenant.mobile ?? "").toLowerCase().includes(q);
+
+      return tenantMatch || ownerMatch || mobileMatch;
+    });
+  }, [tenants, searchQuery]);
+
   useEffect(() => {
     restoreStaff();
   }, []);
@@ -155,7 +174,6 @@ export default function Tenants() {
     setPage(1);
     setShowTenantForm(false);
 
-    // SWR cache ko server se refresh karein
     void mutate();
 
     void createAccount({
@@ -205,6 +223,7 @@ export default function Tenants() {
               </option>
             ))}
           </select>
+
           <div
             className="hidden flex-wrap items-center gap-1.5 lg:flex"
             aria-label="Tenant filters"
@@ -216,16 +235,49 @@ export default function Tenants() {
                 aria-pressed={selectedFilter === filter.value}
                 title={filter.label}
                 onClick={() => changeFilter(filter.value)}
-                className={`whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-semibold transition ${selectedFilter === filter.value ? "bg-orange-50 text-orange-700" : "text-slate-600 hover:bg-slate-50"}`}
+                className={`whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                  selectedFilter === filter.value
+                    ? "bg-orange-50 text-orange-700"
+                    : "text-slate-600 hover:bg-slate-50"
+                }`}
               >
                 {filter.label}{" "}
                 <span className="opacity-70">{counts[filter.value] ?? 0}</span>
               </button>
             ))}
           </div>
-          <Button onClick={() => setShowTenantForm((open) => !open)}>
-            {showTenantForm ? "Close form" : "Add service centre"}
-          </Button>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            {/* Search by Tenant, Owner, or Mobile */}
+            <div className="relative w-full min-w-[230px] sm:w-64">
+              <Search
+                size={15}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search tenant, owner or mobile"
+                aria-label="Search tenant, owner or mobile"
+                className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            <Button onClick={() => setShowTenantForm((open) => !open)}>
+              {showTenantForm ? "Close form" : "Add "}
+            </Button>
+          </div>
         </div>
 
         {apiError && (
@@ -267,7 +319,7 @@ export default function Tenants() {
               </tr>
             </thead>
             <tbody>
-              {tenants.map((tenant) => {
+              {filteredTenants.map((tenant) => {
                 const payDate = tenant.lastPayment?.payDate
                   ? formatDate(tenant.lastPayment.payDate.slice(0, 10))
                   : "—";
@@ -313,11 +365,13 @@ export default function Tenants() {
               Loading tenants from server...
             </p>
           ) : (
-            tenants.length === 0 && (
+            filteredTenants.length === 0 && (
               <p className="py-10 text-center text-sm text-slate-500">
-                {counts.all === 0
-                  ? 'No service centres yet. Click "Add service centre" to create the first one.'
-                  : "No tenants match this filter."}
+                {searchQuery.trim()
+                  ? "No tenants match your search."
+                  : counts.all === 0
+                    ? 'No service centres yet. Click "Add service centre" to create the first one.'
+                    : "No tenants match this filter."}
               </p>
             )
           )}

@@ -99,6 +99,25 @@ export function clearAccountSession() {
   } catch {}
 }
 
+/**
+ * Server login ke baad: profile aur baaki purane (localStorage wale) pages ke liye ek local record.
+ * Password yahan kabhi save nahi hota, "server-managed" koi password match nahi karta.
+ */
+export function saveServerAccount(a: { mobile: string; name: string; email?: string | null; role: AccountRole; tenantId: string }) {
+  const account: TenantAccount = {
+    mobile: a.mobile,
+    name: a.name,
+    email: a.email || undefined,
+    role: a.role,
+    tenantId: a.tenantId,
+    hash: "server-managed",
+    mustChangePassword: false,
+    createdAt: new Date().toISOString().slice(0, 10),
+  };
+  saveAccounts([...loadAccounts().filter((x) => x.mobile !== a.mobile), account]);
+  saveAccountSession(a.mobile);
+}
+
 /** The tenant account that is logged in right now (undefined for demo logins). */
 export function getSessionAccount() {
   try {

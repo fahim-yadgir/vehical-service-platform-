@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { restoreStaff, restoreTenants, store, useAppSelector, type Tenant } from "./redux-store";
+import { useMemo } from "react";
+import useSWR from "swr";
+import { restoreStaff, restoreTenants, store, type Tenant } from "./redux-store";
 
 const OWNER_TENANT_KEY = "vehicle-service-tenant";
 const DAY = 24 * 60 * 60 * 1000;
@@ -71,19 +72,46 @@ export function describeSubscription(tenant: Tenant): OwnerSubscription {
   return { tenant, isTrial: tenant.plan === "Free Trial", daysLeft, expired, suspended, locked: expired || suspended };
 }
 
-/** Subscription of the tenant the signed-in owner belongs to. `null` until loaded. */
-export function useOwnerSubscription(): OwnerSubscription | null {
-  const tenants = useAppSelector((s) => s.tenants);
-  const [tenantId, setTenantId] = useState<string | null>(null);
+type ServerTenant = {
+  id: string;
+  name: string;
+  owner: string;
+  status: string;
+  plan: string;
+  createdAt: string | null;
+  subscriptionExpiresAt: string | null;
+};
 
-  useEffect(() => {
-    restoreTenants();
-    setTenantId(getOwnerTenantId() ?? DEMO_TENANT_ID);
-  }, []);
-
-  const tenant = tenants.find((t) => t.id === tenantId);
-  return tenant ? describeSubscription(tenant) : null;
+async function fetchSubscription(url: string): Promise<{ tenant: ServerTenant }> {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Could not load subscription (${res.status}).`);
+  return res.json();
 }
+
+/**
+ * Subscription of the centre the signed-in user belongs to, from the server (`/api/centre/subscription`).
+ * `null` jab tak data load na ho (ya load fail ho), tab workspace lock nahi hota.
+ */
+export function useOwnerSubscription(): OwnerSubscription | null {
+  const { data } = useSWR("/api/centre/subscription", fetchSubscription, { revalidateOnFocus: false });
+
+  // useMemo: har render par naya object nahi banega, warna jin pages ke effects `sub` par chalte hain wo bar-bar chalenge.
+  return useMemo(() => {
+    const t = data?.tenant;
+    if (!t) return null;
+    return describeSubscription({
+      id: t.id,
+      name: t.name,
+      owner: t.owner,
+      status: t.status,
+      plan: t.plan,
+      users: 0, // headcount abhi staff API ke saath aayega
+      createdAt: t.createdAt ?? "",
+      subscriptionExpiresAt: t.subscriptionExpiresAt ?? "",
+    });
+  }, [data]);
+}
+
 /** Staff login: only a staff member the owner/manager added can sign in. Suspended or blocked staff cannot. */
 export function resolveStaffLogin(identifier: string): { tenantId: string; error?: undefined } | { error: string; tenantId?: undefined } {
   restoreTenants();

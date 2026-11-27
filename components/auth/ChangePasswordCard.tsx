@@ -4,7 +4,6 @@ import { useState, type FormEvent } from "react";
 import { CheckCircle2 } from "lucide-react";
 import Button from "../ui/Button";
 import PasswordInput from "../ui/PasswordInput";
-import { changePassword, getSessionAccount, verifyPassword } from "../../lib/tenantAccounts";
 
 /** At least 8 characters, with a letter and a number. */
 const strongEnough = (value: string) => value.length >= 8 && /[A-Za-z]/.test(value) && /\d/.test(value);
@@ -27,16 +26,23 @@ export default function ChangePasswordCard() {
     if (form.next === form.current) return setError("New password must be different from the current password.");
     if (form.next !== form.confirm) return setError("New password and confirm password do not match.");
     setSaving(true);
-    // Demo logins have no saved account, so there is nothing to check or store for them.
-    const account = getSessionAccount();
-    if (account) {
-      if (!(await verifyPassword(account, form.current))) {
-        setSaving(false);
-        return setError("Current password is incorrect.");
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword: form.current, newPassword: form.next }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        setError(res.status === 401 ? "Your session has expired. Please sign in again." : (data?.error ?? "Could not change the password."));
+        return;
       }
-      await changePassword(account.mobile, form.next);
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+      return;
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
     setForm({ current: "", next: "", confirm: "" });
     setDone(true);
   };
