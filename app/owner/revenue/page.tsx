@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -21,7 +21,7 @@ import KpiCard from "../../../components/cards/KpiCard";
 import SectionHeading from "../../../components/ui/SectionHeading";
 import PlatformRevenueChart from "../../../components/admin/PlatformRevenueChart";
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
-import { forTenant, restoreOrders, useOrders } from "../../../lib/orders";
+import { useCentreOrders } from "../../../lib/centreOrders";
 import {
   formatDate,
   formatINR,
@@ -129,7 +129,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 export default function OwnerRevenue() {
   const sub = useOwnerSubscription();
   const tenantId = sub?.tenant.id;
-  const allOrders = useOrders();
+  const allOrders = useCentreOrders().orders;
   const today = ymd(new Date());
 
   const [preset, setPreset] = useState<Preset>("thisMonth");
@@ -139,14 +139,10 @@ export default function OwnerRevenue() {
   const [source, setSource] = useState<"all" | Source>("all");
   const [groupBy, setGroupBy] = useState<"day" | "month">("day");
 
-  useEffect(() => {
-    restoreOrders();
-  }, []);
-
   // Revenue = completed orders, dated on the day they were completed.
   const sales: Sale[] = useMemo(
     () =>
-      forTenant(allOrders, tenantId)
+      allOrders
         .filter((o) => o.status === "completed")
         .map((o) => ({
           id: o.id,

@@ -40,7 +40,7 @@ type ApiErrorResponse = {
 };
 
 const TENANTS_API_URL =
-  `${process.env.NEXT_PUBLIC_APP_URL}/api/admin/tenants`;
+  `/api/admin/tenants`;
 
 function fallbackPlanId(plan: LocalPlanItem): string {
   if (plan.name === "Free Trial") return "trial";

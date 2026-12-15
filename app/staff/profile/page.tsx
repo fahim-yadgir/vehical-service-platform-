@@ -10,8 +10,8 @@ import { clearSession } from "../../../lib/auth";
 import { clearOwnerTenantId } from "../../../lib/ownerTenant";
 import { useOwnerProfile } from "../../../lib/ownerProfile";
 import { getSessionAccount, updateAccountProfile } from "../../../lib/tenantAccounts";
-import { store } from "../../../lib/redux-store";
 import { useStaffWorkspace } from "../../../lib/staffSession";
+import { saveMyProfile } from "../../../lib/myProfile";
 import { isEmail } from "../../../lib/validators";
 
 function ReadOnly({ label, value }: { label: string; value?: string }) {
@@ -42,7 +42,7 @@ export default function StaffProfilePage() {
     setSaved(false);
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     const account = getSessionAccount();
     if (!me || !account) return;
@@ -54,9 +54,13 @@ export default function StaffProfilePage() {
 
     const name = form.name.trim();
     const email = form.email.trim() || undefined;
-    updateAccountProfile(account.mobile, { name, email });
-    // keep the staff list (what the owner and manager see) in step
-    store.dispatch({ type: "staff/updated", payload: { ...me, name, email } });
+    try {
+      await saveMyProfile({ name, email });
+    } catch (err) {
+      setErrors({ email: err instanceof Error ? err.message : "Could not save your details." });
+      return;
+    }
+    updateAccountProfile(account.mobile, { name, email }); // menu me naya naam dikhe
     setSaved(true);
   };
 

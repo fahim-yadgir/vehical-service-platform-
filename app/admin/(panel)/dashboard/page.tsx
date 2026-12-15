@@ -151,7 +151,7 @@ function CountUpNumber({
   );
 }
 
-const API = process.env.NEXT_PUBLIC_APP_URL ?? "";
+const API = "";
 
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState<DashboardStats>({

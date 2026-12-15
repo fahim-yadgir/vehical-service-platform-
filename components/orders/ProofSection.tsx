@@ -2,25 +2,25 @@
 
 import { useState } from "react";
 import { ImageOff, MapPin } from "lucide-react";
-import { usePhotoUrl } from "../../lib/photoStore";
 import { formatOrderTime, type Order, type Proof, type ProofKind, type ProofPhoto } from "../../lib/orders";
 
 const mapsUrl = (p: ProofPhoto) => `https://www.google.com/maps?q=${p.lat},${p.lng}`;
 
 function Photo({ photo, label, onOpen }: { photo: ProofPhoto; label: string; onOpen: (url: string) => void }) {
-  const { url, missing } = usePhotoUrl(photo.photoId);
+  const [missing, setMissing] = useState(false);
+  const url = `/api/proofs/${encodeURIComponent(photo.photoId)}`;
   return (
     <li className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
-      {url ? (
+      {!missing ? (
         <button type="button" onClick={() => onOpen(url)} className="block w-full" aria-label={`Open ${label}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={url} alt={label} className="h-32 w-full object-cover" />
+          <img src={url} alt={label} loading="lazy" onError={() => setMissing(true)} className="h-32 w-full object-cover" />
         </button>
       ) : (
         <div className="grid h-32 place-items-center px-2 text-center text-[11px] text-slate-500">
           <span>
             <ImageOff size={18} className="mx-auto mb-1" aria-hidden />
-            {missing ? "The picture is stored on the phone that took it." : "Loading…"}
+            Photo not available
           </span>
         </div>
       )}

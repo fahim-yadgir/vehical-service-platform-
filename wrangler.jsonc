@@ -16,6 +16,9 @@
   ],
   "observability": { "enabled": true },
   "account_id":"97a30b923874c385eda1fbd46741bea1",
+ "r2_buckets": [
+    { "binding": "PROOFS", "bucket_name": "autoserve-proofs" }
+  ],
  "d1_databases": [
   {
     "binding": "CENTRE_DB",

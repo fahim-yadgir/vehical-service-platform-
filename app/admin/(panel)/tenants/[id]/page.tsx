@@ -8,12 +8,7 @@ import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import WhatsAppCredentialsModal from "@/components/admin/WhatsAppCredentialsModal";
 import { describeSubscription } from "@/lib/ownerTenant";
-import {
-  restoreStaff,
-  restoreTenants,
-  store,
-  type Tenant,
-} from "@/lib/redux-store";
+import { store, type Tenant } from "@/lib/redux-store";
 
 type Notice = { tone: "ok" | "warn"; text: string };
 
@@ -91,7 +86,7 @@ type DeleteTenantResponse = {
   error?: string;
 };
 
-const API = `${process.env.NEXT_PUBLIC_APP_URL}`;
+const API = "";
 const PLANS_PATH = "/api/plans";
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -319,11 +314,6 @@ function Workspace({
     reset?: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    restoreTenants();
-    restoreStaff();
-  }, []);
-
   const { daysLeft, isExpired } = getRemainingDays(detail.subscriptionExpiresAt, sub.daysLeft);
   const expired = Boolean(sub.expired) || isExpired;
 
@@ -513,7 +503,6 @@ function Workspace({
       }
 
       store.dispatch({ type: "tenants/deleted", payload: detail.id });
-      store.dispatch({ type: "staff/removedForTenant", payload: detail.id });
       router.push("/admin/tenants");
     } catch {
       setConfirmDelete(false);

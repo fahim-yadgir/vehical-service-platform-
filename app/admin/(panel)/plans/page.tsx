@@ -11,7 +11,7 @@ import { TIERS, TRIAL_PLAN } from "../../../../lib/plans";
 const TYPES = [...TIERS, TRIAL_PLAN];
 const DAYS_OF_TRIAL = 14;
 const PLANS_API_URL =
-  `${process.env.NEXT_PUBLIC_APP_URL}/api/plans`;
+  `/api/plans`;
 
 export type ApiPlanItem = {
   id: string;

@@ -28,7 +28,7 @@ type HistoryApiResponse = {
   error?: string;
 };
 
-const API = `${process.env.NEXT_PUBLIC_APP_URL}`;
+const API = "";
 
 function formatIsoDate(iso: string | null | undefined, fallback = "—"): string {
   if (!iso) return fallback;

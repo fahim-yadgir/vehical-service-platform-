@@ -22,7 +22,7 @@ import {
   type Preset,
 } from "../../../../lib/revenue";
 
-const API = `${process.env.NEXT_PUBLIC_APP_URL ?? ""}`;
+const API = "";
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const PRESET_LABELS: Record<Preset, string> = {

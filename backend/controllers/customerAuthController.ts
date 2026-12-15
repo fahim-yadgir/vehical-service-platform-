@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getCustomerDb } from "@/backend/db";
 import { hashPassword, verifyPassword } from "@/backend/utils/password";
+import { clear, guardAttempts, pruneSessions } from "@/backend/utils/rateLimit";
 import { hashToken, sessionCookieOptions } from "@/backend/utils/session";
 import {
   CUSTOMER_SESSION_COOKIE,
@@ -65,7 +66,6 @@ function sessionResponse(user: CustomerUser, token: string, expiresAt: Date, sta
 
 /* POST /api/customer/auth/register */
 export async function customerRegisterController(request: NextRequest): Promise<NextResponse> {
-  // TODO: IP ke hisaab se rate limit (abhi sirf poore din ka global cap hai)
   const raw = await request.json().catch(() => null);
   const parsed = registerSchema.safeParse(raw);
   if (!parsed.success) {
@@ -76,6 +76,10 @@ export async function customerRegisterController(request: NextRequest): Promise<
   }
   const body = parsed.data;
   const db = getCustomerDb();
+
+  // Ek IP se ghante me 5 sign-up. Neeche wala poore din ka cap alag se rehta hai.
+  const blockedIp = await guardAttempts(db, request, "register", "all", { perSubject: 100000, perIp: 5, windowSeconds: 3600 });
+  if (blockedIp) return blockedIp;
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const recent = await db
@@ -155,13 +159,15 @@ export async function customerRegisterController(request: NextRequest): Promise<
 
 /* POST /api/customer/auth/login */
 export async function customerLoginController(request: NextRequest): Promise<NextResponse> {
-  // TODO: login attempts ki rate limit (5 fail par ruk jao)
   const raw = await request.json().catch(() => null);
   const parsed = loginSchema.safeParse(raw);
   if (!parsed.success) return NextResponse.json(INVALID, { status: 400 });
 
   const { mobile, password } = parsed.data;
   const db = getCustomerDb();
+
+  const blocked = await guardAttempts(db, request, "login", mobile, { perSubject: 5, perIp: 30, windowSeconds: 900 });
+  if (blocked) return blocked;
 
   const customer = await db
     .prepare(
@@ -176,6 +182,9 @@ export async function customerLoginController(request: NextRequest): Promise<Nex
   if (customer.is_blocked === 1) {
     return NextResponse.json({ error: "Your account is blocked. Please contact support." }, { status: 403 });
   }
+
+  await clear(db, `login:s:${mobile}`);
+  await pruneSessions(db);
 
   const device = request.headers.get("user-agent")?.slice(0, 200) ?? null;
   const { token, expiresAt } = await createCustomerSession(db, customer.id, device);

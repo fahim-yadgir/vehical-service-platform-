@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import Topbar from "../../../../components/navbar/Topbar";
@@ -8,38 +7,25 @@ import OrderDetails from "../../../../components/orders/OrderDetails";
 import AssignStaffSelect from "../../../../components/manager/AssignStaffSelect";
 import OrderStatusSelect from "../../../../components/manager/OrderStatusSelect";
 import { useOwnerSubscription } from "../../../../lib/ownerTenant";
-import { restoreStaff, useAppSelector } from "../../../../lib/redux-store";
 import { Stars } from "../../../../components/customer/StarRating";
-import { restoreReviews, reviewForOrder, useReviews } from "../../../../lib/reviews";
 import {
-  assignOrder,
-  changeOrderStatus,
-  forTenant,
   isClosed,
-  restoreOrders,
-  useOrders,
   vehicleName,
 } from "../../../../lib/orders";
+import { useCentreOrders } from "../../../../lib/centreOrders";
+import { useStaff } from "../../../../lib/staff";
 
 export default function OwnerOrderDetails() {
   const { id } = useParams<{ id: string }>();
   const sub = useOwnerSubscription();
-  const allStaff = useAppSelector((s) => s.staff);
-  const orders = forTenant(useOrders(), sub?.tenant.id);
-  const reviews= useReviews();
-
-  useEffect(() => {
-    restoreStaff();
-    restoreOrders();
-    restoreReviews();
-  }, []);
-
+  const { orders, ready, assignOrder, changeOrderStatus } = useCentreOrders();
+  const allStaff = useStaff().staff ?? [];
   const order = orders.find((o) => o.id === id);
 
   if (!order) {
     return (
       <>
-        <Topbar title="Order not found" subtitle="This order doesn't exist." />
+        <Topbar title={ready ? "Order not found" : "Loading…"} subtitle={ready ? "This order doesn't exist." : ""} />
         <div className="container">
           <Link href="/owner/allorders" className="btn btn-secondary">
             Back to orders
@@ -51,7 +37,7 @@ export default function OwnerOrderDetails() {
 
   const team = allStaff.filter((m) => m.tenantId === sub?.tenant.id);
 
-  const review = reviewForOrder(reviews, order.id);
+  const review = order.review;
   const staff = team.filter((m) => m.role === "staff" && m.status === "Active");
   const assignedName = order.assignedStaffId
     ? (team.find((m) => m.id === order.assignedStaffId)?.name ?? "Unavailable")
@@ -59,12 +45,12 @@ export default function OwnerOrderDetails() {
 
   const assign = (staffId: string) => {
     const member = staff.find((m) => m.id === staffId);
-    if (member) assignOrder(order.id, order.status, staffId, member.name);
+    if (member) assignOrder(order.id, staffId);
   };
 
   const changeStatus = (next: string) => {
     if (next === "cancelled" && !window.confirm("Cancel this booking?")) return;
-    changeOrderStatus(order.id, order.status, next);
+    changeOrderStatus(order.id, next);
   };
 
   return (

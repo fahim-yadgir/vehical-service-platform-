@@ -1,34 +1,23 @@
 "use client";
 
-import { useEffect } from "react";
 import Topbar from "../../../components/navbar/Topbar";
 import KpiCard from "../../../components/cards/KpiCard";
 import BookingRequests from "../../../components/orders/BookingRequests";
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
-import { restoreStaff, useAppSelector } from "../../../lib/redux-store";
 import {
-  acceptOrderRequest,
-  forTenant,
   isClosed,
-  rejectOrderRequest,
-  restoreOrders,
-  useOrders,
 } from "../../../lib/orders";
+import { useCentreOrders } from "../../../lib/centreOrders";
+import { useStaff } from "../../../lib/staff";
 
 export default function ManagerDashboard() {
   const sub = useOwnerSubscription();
-  const allStaff = useAppSelector((s) => s.staff);
-  const allOrders = useOrders();
-
-  useEffect(() => {
-    restoreStaff();
-    restoreOrders();
-  }, []);
+  const { orders, acceptOrderRequest, rejectOrderRequest } = useCentreOrders();
+  const allStaff = useStaff().staff ?? [];
 
   const team = allStaff.filter((m) => m.tenantId === sub?.tenant.id);
   const activeStaff = team.filter((m) => m.status === "Active");
 
-  const orders = forTenant(allOrders, sub?.tenant.id);
 
   // Customer bookings waiting for a reply. They are not orders until they are accepted.
   const requests = orders.filter((o) => o.status === "requested");

@@ -1,6 +1,6 @@
 // Types and fetch helper for the admin Users page (customers from CUSTOMER_DB).
 
-export const CUSTOMERS_API_URL = `${process.env.NEXT_PUBLIC_APP_URL}/api/admin/customer`;
+export const CUSTOMERS_API_URL = `/api/admin/customer`;
 
 export type CustomerFilter = "all" | "active" | "blocked";
 

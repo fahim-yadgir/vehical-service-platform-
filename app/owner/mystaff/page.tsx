@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import Topbar from "../../../components/navbar/Topbar";
 import DataTable from "../../../components/tables/DataTable";
@@ -8,12 +8,9 @@ import Badge from "../../../components/ui/Badge";
 import Button from "../../../components/ui/Button";
 import AddStaffForm, { type NewStaff } from "../../../components/owner/AddStaffForm";
 import WhatsAppCredentialsModal from "../../../components/admin/WhatsAppCredentialsModal";
-import { generateTempPassword } from "../../../lib/tempPassword";
-import { createAccount, removeAccount, updateAccountProfile } from "../../../lib/tenantAccounts";
 import { isEmail } from "../../../lib/validators";
-import { ymd } from "../../../lib/revenue";
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
-import { restoreStaff, store, useAppSelector, type StaffMember } from "../../../lib/redux-store";
+import { useStaff, type StaffMember } from "../../../lib/staff";
 
 type Filter = "all" | "Manager" | "staff";
 type Credentials = { owner: string; centre: string; mobile: string; password: string; staffRole: string; reset: boolean };
@@ -28,9 +25,8 @@ const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN",
 
 export default function MyStaff() {
   const sub = useOwnerSubscription();
-  const tenant = sub?.tenant;
-  const allStaff = useAppSelector((s) => s.staff);
-  const tenants = useAppSelector((s) => s.tenants);
+  const centreName = sub?.tenant.name ?? "";
+  const { staff, loaded, error: loadError, reload, createMember, updateMember, resetPassword, removeMember } = useStaff();
 
   const [showForm, setShowForm] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
@@ -39,68 +35,54 @@ export default function MyStaff() {
 
   // State for staff removal/delete confirmation popup
   const [staffToRemove, setStaffToRemove] = useState<StaffMember | null>(null);
-  // The member whose Edit popup is open (read from the store so Suspend/Activate shows right away)
+  const [removing, setRemoving] = useState(false);
+  // The member whose Edit popup is open (read from the list so Suspend/Activate shows right away)
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  useEffect(() => restoreStaff(), []);
-
-  const mine = allStaff.filter((m) => m.tenantId === tenant?.id);
+  const mine = staff ?? [];
   const shown = mine.filter((m) => filter === "all" || m.role === filter);
-  const takenMobiles = [...tenants.flatMap((t) => (t.mobile ? [t.mobile] : [])), ...allStaff.map((m) => m.mobile)];
   const editing = mine.find((m) => m.id === editingId) ?? null;
 
+  const roleName = (role: StaffMember["role"]) => (role === "staff" ? "Staff (Driver)" : "Manager");
+
+  // Errors yahan nahi pakde jaate: AddStaffForm unhe form ke andar dikhata hai.
   async function createStaff(data: NewStaff) {
-    if (!tenant) return;
-    const latest = allStaff.reduce((max, m) => Math.max(max, Number(m.id.replace(/\D/g, "")) || 0), 0);
-    store.dispatch({
-      type: "staff/added",
-      payload: {
-        id: `STF${String(latest + 1).padStart(3, "0")}`,
-        tenantId: tenant.id,
-        name: data.name,
-        mobile: data.mobile,
-        email: data.email || undefined,
-        role: data.role,
-        status: "Active",
-        createdAt: ymd(new Date()),
-      },
-    });
-    store.dispatch({ type: "tenants/updated", payload: { ...tenant, users: tenant.users + 1 } });
+    const { credentials: c } = await createMember({ name: data.name, mobile: data.mobile, email: data.email, role: data.role });
     setShowForm(false);
-    const password = generateTempPassword();
-    await createAccount({ mobile: data.mobile, email: data.email || undefined, name: data.name, role: data.role === "staff" ? "staff" : "manager", tenantId: tenant.id, password });
-    setCredentials({ owner: data.name, centre: tenant.name, mobile: data.mobile, password, staffRole: data.role === "staff" ? "Staff (Driver)" : "Manager", reset: false });
+    setCredentials({ owner: data.name, centre: centreName, mobile: c.mobile, password: c.temporaryPassword, staffRole: roleName(data.role), reset: false });
   }
 
-  function saveDetails(m: StaffMember, changes: { name: string; email?: string }) {
-    store.dispatch({ type: "staff/updated", payload: { ...m, name: changes.name, email: changes.email } });
-    updateAccountProfile(m.mobile, changes); // the login shows the same name and email
+  async function saveDetails(m: StaffMember, changes: { name: string; email: string }) {
+    await updateMember(m.id, changes); // email "" matlab hata do
     setEditingId(null);
     setNotice({ tone: "ok", text: `${changes.name}'s details were saved.` });
   }
 
-  function toggleStatus(m: StaffMember) {
+  async function toggleStatus(m: StaffMember) {
     const next = m.status === "Active" ? "Suspended" : "Active";
-    store.dispatch({ type: "staff/updated", payload: { ...m, status: next } });
+    await updateMember(m.id, { status: next });
     setNotice({ tone: "ok", text: `${m.name} is now ${next.toLowerCase()}.${next === "Suspended" ? " They can no longer sign in." : ""}` });
   }
 
-  async function resetPassword(m: StaffMember) {
-    if (!tenant) return;
-    const password = generateTempPassword();
-    await createAccount({ mobile: m.mobile, email: m.email, name: m.name, role: m.role === "staff" ? "staff" : "manager", tenantId: tenant.id, password });
+  async function resetMemberPassword(m: StaffMember) {
+    const c = await resetPassword(m.id);
     setEditingId(null);
-    setCredentials({ owner: m.name, centre: tenant.name, mobile: m.mobile, password, staffRole: m.role, reset: true });
+    setCredentials({ owner: m.name, centre: centreName, mobile: c.mobile, password: c.temporaryPassword, staffRole: roleName(m.role), reset: true });
   }
 
-  function confirmRemoveStaff() {
-    if (!tenant || !staffToRemove) return;
+  async function confirmRemoveStaff() {
+    if (!staffToRemove || removing) return;
     const m = staffToRemove;
-    store.dispatch({ type: "staff/deleted", payload: m.id });
-    removeAccount(m.mobile);
-    store.dispatch({ type: "tenants/updated", payload: { ...tenant, users: Math.max(1, tenant.users - 1) } });
-    setNotice({ tone: "ok", text: `${m.name} was removed.` });
-    setStaffToRemove(null);
+    setRemoving(true);
+    try {
+      await removeMember(m.id);
+      setNotice({ tone: "ok", text: `${m.name} was removed.` });
+    } catch (err) {
+      setNotice({ tone: "warn", text: err instanceof Error ? err.message : "Could not remove this person." });
+    } finally {
+      setStaffToRemove(null);
+      setRemoving(false);
+    }
   }
 
   const count = (f: Filter) => (f === "all" ? mine.length : mine.filter((m) => m.role === f).length);
@@ -123,8 +105,17 @@ export default function MyStaff() {
               </button>
             ))}
           </div>
-          <Button onClick={() => setShowForm((v) => !v)}>{showForm ? "Close form" : "Add manager / staff"}</Button>
+          <Button disabled={!loaded} onClick={() => setShowForm((v) => !v)}>{showForm ? "Close form" : "Add manager / staff"}</Button>
         </div>
+
+        {loadError && !loaded && (
+          <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
+            <span>{loadError}</span>
+            <button type="button" onClick={() => reload()} className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-bold hover:bg-rose-100">
+              Try again
+            </button>
+          </div>
+        )}
 
         {notice && (
           <div
@@ -136,7 +127,7 @@ export default function MyStaff() {
           </div>
         )}
 
-        {showForm && <AddStaffForm existingMobiles={takenMobiles} onCreate={createStaff} onCancel={() => setShowForm(false)} />}
+        {showForm && <AddStaffForm onCreate={createStaff} onCancel={() => setShowForm(false)} />}
 
         <DataTable
           headers={["Name", "Role", "Mobile", "Joined", "Status", "Action"]}
@@ -152,10 +143,14 @@ export default function MyStaff() {
             </div>,
           ])}
         />
-        {shown.length === 0 && (
-          <p className="py-10 text-center text-sm text-slate-500">
-            {mine.length === 0 ? "No staff yet. Add your first manager or staff member." : "No one matches this filter."}
-          </p>
+        {!loaded ? (
+          !loadError && <p className="py-10 text-center text-sm text-slate-500">Loading your team…</p>
+        ) : (
+          shown.length === 0 && (
+            <p className="py-10 text-center text-sm text-slate-500">
+              {mine.length === 0 ? "No staff yet. Add your first manager or staff member." : "No one matches this filter."}
+            </p>
+          )
         )}
       </div>
 
@@ -167,7 +162,7 @@ export default function MyStaff() {
           onClose={() => setEditingId(null)}
           onSave={(changes) => saveDetails(editing, changes)}
           onToggleStatus={() => toggleStatus(editing)}
-          onResetPassword={() => resetPassword(editing)}
+          onResetPassword={() => resetMemberPassword(editing)}
         />
       )}
 
@@ -182,17 +177,19 @@ export default function MyStaff() {
             <div className="mt-6 flex items-center justify-end gap-3">
               <button
                 type="button"
+                disabled={removing}
                 onClick={() => setStaffToRemove(null)}
-                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={removing}
                 onClick={confirmRemoveStaff}
-                className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700"
+                className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
               >
-                Remove
+                {removing ? "Removing…" : "Remove"}
               </button>
             </div>
           </div>
@@ -207,15 +204,30 @@ export default function MyStaff() {
 type EditProps = {
   member: StaffMember;
   onClose: () => void;
-  onSave: (changes: { name: string; email?: string }) => void;
-  onToggleStatus: () => void;
-  onResetPassword: () => void;
+  onSave: (changes: { name: string; email: string }) => Promise<void>;
+  onToggleStatus: () => Promise<void>;
+  onResetPassword: () => Promise<void>;
 };
 
 function EditStaffModal({ member, onClose, onSave, onToggleStatus, onResetPassword }: EditProps) {
   const [name, setName] = useState(member.name);
   const [email, setEmail] = useState(member.email ?? "");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // Har action ek ek karke chalta hai. Fail ho to server ka message modal ke andar dikhta hai.
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -223,11 +235,15 @@ function EditStaffModal({ member, onClose, onSave, onToggleStatus, onResetPasswo
     const cleanEmail = email.trim();
     if (!cleanName) return setError("Enter the name.");
     if (cleanEmail && !isEmail(cleanEmail)) return setError("Enter a valid email address.");
-    onSave({ name: cleanName, email: cleanEmail || undefined });
+    void run(() => onSave({ name: cleanName, email: cleanEmail }));
   }
 
+  const close = () => {
+    if (!busy) onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={close}>
       <div
         role="dialog"
         aria-modal="true"
@@ -242,7 +258,7 @@ function EditStaffModal({ member, onClose, onSave, onToggleStatus, onResetPasswo
               <Badge tone={member.status === "Active" ? "green" : "red"}>{member.status}</Badge>
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+          <button type="button" onClick={close} disabled={busy} aria-label="Close" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50">
             <X size={20} />
           </button>
         </div>
@@ -252,7 +268,7 @@ function EditStaffModal({ member, onClose, onSave, onToggleStatus, onResetPasswo
             <span className="text-sm font-bold text-slate-700">Name</span>
             <input
               className="input"
-              maxLength={32}
+              maxLength={60}
               value={name}
               onChange={(e) => {
                 setName(e.target.value);
@@ -279,7 +295,7 @@ function EditStaffModal({ member, onClose, onSave, onToggleStatus, onResetPasswo
             <p className="muted mt-1 text-xs">The mobile number is the login, so it cannot be changed here.</p>
           </div>
           {error && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</p>}
-          <Button type="submit">Save changes</Button>
+          <Button type="submit" loading={busy}>Save changes</Button>
         </form>
 
         <div className="mt-6 space-y-3 border-t border-slate-100 pt-4">
@@ -289,15 +305,16 @@ function EditStaffModal({ member, onClose, onSave, onToggleStatus, onResetPasswo
             </p>
             <button
               type="button"
-              onClick={onToggleStatus}
-              className={`rounded-lg border px-3 py-2 text-xs font-bold ${member.status === "Active" ? "border-rose-200 text-rose-700 hover:bg-rose-50" : "border-emerald-200 text-emerald-700 hover:bg-emerald-50"}`}
+              disabled={busy}
+              onClick={() => void run(onToggleStatus)}
+              className={`rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50 ${member.status === "Active" ? "border-rose-200 text-rose-700 hover:bg-rose-50" : "border-emerald-200 text-emerald-700 hover:bg-emerald-50"}`}
             >
               {member.status === "Active" ? "Suspend" : "Activate"}
             </button>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="muted max-w-[14rem] text-xs">Creates a new temporary password and sends it on WhatsApp.</p>
-            <button type="button" onClick={onResetPassword} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">
+            <button type="button" disabled={busy} onClick={() => void run(onResetPassword)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
               Reset password
             </button>
           </div>

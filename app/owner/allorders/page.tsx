@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Download, Search } from "lucide-react";
 
@@ -15,27 +15,18 @@ import BookingRequests from "../../../components/orders/BookingRequests";
 
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
 
-import {
-  restoreStaff,
-  useAppSelector,
-} from "../../../lib/redux-store";
 
 import {
-  acceptOrderRequest,
-  assignOrder,
-  changeOrderStatus,
-  forTenant,
   isClosed,
   money,
-  rejectOrderRequest,
-  restoreOrders,
   statusLabel,
   statusTone,
-  useOrders,
   vehicleName,
   type Order,
   formatTimeSlot,
 } from "../../../lib/orders";
+import { useCentreOrders } from "../../../lib/centreOrders";
+import { useStaff } from "../../../lib/staff";
 
 // The Booking requests button is not an order status, it shows the request cards instead of the table.
 const REQUESTS = "requests";
@@ -114,23 +105,13 @@ export default function OwnerOrders() {
 
   const tenantId = sub?.tenant.id;
 
-  const allStaff = useAppSelector(
-    (state) => state.staff,
-  );
+  const { orders, ready, acceptOrderRequest, rejectOrderRequest, assignOrder, changeOrderStatus } = useCentreOrders();
+  const allStaff = useStaff().staff ?? [];
 
-  const orders = forTenant(
-    useOrders(),
-    tenantId,
-  );
 
   const [filter, setFilter] = useState("all");
 
   const [query, setQuery] = useState("");
-
-  useEffect(() => {
-    restoreStaff();
-    restoreOrders();
-  }, []);
 
   // Customer requests waiting for approval.
   const requests = orders.filter(
@@ -170,7 +151,7 @@ export default function OwnerOrders() {
       return;
     }
 
-    changeOrderStatus(id, from, to);
+    changeOrderStatus(id, to);
   };
 
   const assign = (
@@ -183,12 +164,7 @@ export default function OwnerOrders() {
     );
 
     if (member) {
-      assignOrder(
-        id,
-        status,
-        staffId,
-        member.name,
-      );
+      assignOrder(id, staffId);
     }
   };
 

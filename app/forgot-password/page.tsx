@@ -2,44 +2,66 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Car, MailCheck } from "lucide-react";
+import { ArrowLeft, Car, CheckCircle2 } from "lucide-react";
 
-import Input from "../../components/ui/Input";
 import Button from "../../components/ui/Button";
-import { isEmail, isMobile } from "../../lib/validators";
+import { isEmail } from "../../lib/validators";
+
+type Step = "mobile" | "code" | "done";
+
+async function post(url: string, body: object) {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(data.error ?? "Something went wrong. Please try again.");
+}
 
 export default function ForgotPassword() {
-  const [name, setName] = useState("");
-  const [mobile, setMobile] = useState("");
+  const [step, setStep] = useState<Step>("mobile");
   const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [sent, setSent] = useState(false);
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (name.trim().length < 2) return setError("Enter your full name.");
-    if (!isMobile(mobile)) return setError("Enter a valid 10-digit mobile number.");
-    if (!isEmail(email)) return setError("Enter a valid email address.");
-
+  const run = async (task: () => Promise<void>) => {
+    if (loading) return;
     setError("");
     setLoading(true);
-    // Demo only: the backend will verify the details and email the reset link.
-    setTimeout(() => {
+    try {
+      await task();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+    } finally {
       setLoading(false);
-      setSent(true);
-    }, 700);
+    }
+  };
+
+  const sendCode = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isEmail(email.trim())) return setError("Enter a valid email address.");
+    run(async () => {
+      await post("/api/customer/auth/forgot-password", { email: email.trim() });
+      setStep("code");
+    });
+  };
+
+  const reset = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (code.length !== 6) return setError("Enter the 6-digit code.");
+    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+      return setError("Password must be at least 8 characters with a letter and a number.");
+    }
+    run(async () => {
+      await post("/api/customer/auth/reset-password", { email: email.trim(), code, newPassword: password });
+      setStep("done");
+    });
   };
 
   return (
     <main className="mesh safe-top safe-bottom min-h-screen">
       <div className="container flex min-h-screen items-center justify-center">
-        <div className="card w-full max-w-md p-7 sm:p-9">
-          <Link
-            href="/login"
-            className="mb-6 inline-flex items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-700"
-          >
+        <div className="card w-full max-w-md p-6 sm:p-9">
+          <Link href="/login" className="mb-6 inline-flex min-h-11 items-center gap-2 text-sm font-bold text-slate-500 hover:text-slate-700">
             <ArrowLeft size={16} />
             Back to login
           </Link>
@@ -54,69 +76,86 @@ export default function ForgotPassword() {
             </div>
           </div>
 
-          {sent ? (
+          {step === "done" ? (
             <div className="text-center">
               <div className="mx-auto grid size-16 place-items-center rounded-full bg-emerald-50 text-emerald-600">
-                <MailCheck size={32} />
+                <CheckCircle2 size={32} />
               </div>
-              <h1 className="mt-5 text-2xl font-black">Check your email</h1>
-              <p className="muted mt-2 text-sm">
-                If the details match an account, a password reset link has been sent to{" "}
-                <b className="text-slate-700">{email}</b>.
-              </p>
-              <p className="mt-2 text-xs text-slate-400">Demo only: no email is actually sent yet.</p>
-              <Link href="/login" className="btn btn-primary mt-7 w-full">
-                Back to login
+              <h1 className="mt-5 text-2xl font-black">Password changed</h1>
+              <p className="muted mt-2 text-sm">You have been signed out everywhere. Sign in with your new password.</p>
+              <Link href="/login" className="btn btn-primary mt-7 min-h-12 w-full">
+                Go to login
               </Link>
             </div>
-          ) : (
+          ) : step === "mobile" ? (
             <>
               <h1 className="text-3xl font-black">Forgot password?</h1>
-              <p className="muted mt-1">
-                Enter your details and we&apos;ll email you a link to reset your password.
-              </p>
+              <p className="muted mt-1">Enter the email address on your account and we will send you a 6-digit code.</p>
 
-              <form onSubmit={submit} className="mt-7 space-y-4" noValidate>
-                <Input
-                  maxLength={32}
-                  required
-                  label="Full name"
-                  placeholder="Your name"
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-                <Input
-                  required
-                  label="Mobile number"
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  placeholder="10-digit mobile number"
-                  autoComplete="tel"
-                  value={mobile}
-                  onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
-                />
-                <Input
-                  maxLength={42}
-                  required
-                  label="Email"
+              <form onSubmit={sendCode} className="mt-7 space-y-4" noValidate>
+                <input
                   type="email"
-                  placeholder="you@example.com"
+                  inputMode="email"
                   autoComplete="email"
+                  maxLength={100}
+                  aria-label="Email address"
+                  placeholder="Email address"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  className="input min-h-12 w-full text-base"
                 />
-
-                {error && (
-                  <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">
-                    {error}
-                  </p>
-                )}
-
-                <Button type="submit" loading={loading} className="w-full">
-                  Send reset link
+                {error && <p role="alert" className="text-sm font-semibold text-rose-600">{error}</p>}
+                <Button type="submit" loading={loading} className="min-h-12 w-full">
+                  Send code
                 </Button>
+              </form>
+
+              <p className="mt-6 rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
+                No email on your account? Please contact support. Service centre owner, manager or staff? Ask your centre owner (or the platform admin, for owners) to reset your password.
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 className="text-3xl font-black">Enter the code</h1>
+              <p className="muted mt-1">
+                If <b className="text-slate-700">{email.trim()}</b> has an account, a code has been emailed to it. It is valid for 10 minutes. Check your spam folder too.
+              </p>
+
+              <form onSubmit={reset} className="mt-7 space-y-4" noValidate>
+                <input
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  aria-label="6-digit code"
+                  placeholder="6-digit code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                  className="input min-h-12 w-full text-center text-xl font-black tracking-[.3em]"
+                />
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  aria-label="New password"
+                  placeholder="New password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="input min-h-12 w-full text-base"
+                />
+                {error && <p role="alert" className="text-sm font-semibold text-rose-600">{error}</p>}
+                <Button type="submit" loading={loading} className="min-h-12 w-full">
+                  Change password
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep("mobile");
+                    setCode("");
+                    setError("");
+                  }}
+                  className="min-h-11 w-full text-sm font-bold text-slate-500"
+                >
+                  Use a different email
+                </button>
               </form>
             </>
           )}

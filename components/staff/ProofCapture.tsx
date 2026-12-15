@@ -3,21 +3,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, MapPin, X } from "lucide-react";
 import { getPosition, processPhoto, type Fix } from "../../lib/device";
-import { deletePhoto, savePhoto } from "../../lib/photoStore";
 import {
   formatOrderTime,
   MAX_PROOF_PHOTOS,
   MIN_PROOF_PHOTOS,
-  saveProof,
   type Order,
   type ProofKind,
-  type ProofPhoto,
 } from "../../lib/orders";
 
 type Deps = { locate: () => Promise<Fix>; process: (file: File) => Promise<Blob> };
 const realDeps: Deps = { locate: getPosition, process: processPhoto };
 
-type Pending = { key: string; blob: Blob; url: string; fix: Fix };
+export type Pending = { key: string; blob: Blob; url: string; fix: Fix };
 
 const COPY: Record<ProofKind, { title: string; help: string }> = {
   pickup: {
@@ -31,7 +28,16 @@ const COPY: Record<ProofKind, { title: string; help: string }> = {
 };
 
 /** The staff member takes 1 to 6 photos. Each one is saved together with where and when it was taken. */
-export default function ProofCapture({ order, kind, deps = realDeps }: { order: Order; kind: ProofKind; deps?: Deps }) {
+export default function ProofCapture({
+  kind,
+  onSave,
+  deps = realDeps,
+}: {
+  order: Order;
+  kind: ProofKind;
+  onSave: (photos: Pending[]) => Promise<void>;
+  deps?: Deps;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [photos, setPhotos] = useState<Pending[]>([]);
   const [busy, setBusy] = useState(false);
@@ -71,21 +77,9 @@ export default function ProofCapture({ order, kind, deps = realDeps }: { order: 
   const save = async () => {
     setError("");
     setSaving(true);
-    const stored: string[] = [];
     try {
-      const proofPhotos: ProofPhoto[] = [];
-      for (const p of photos) {
-        const photoId = await savePhoto(p.blob);
-        stored.push(photoId);
-        proofPhotos.push({ photoId, lat: p.fix.lat, lng: p.fix.lng, accuracy: p.fix.accuracy, takenAt: p.fix.at });
-      }
-      const result = saveProof(order.id, kind, proofPhotos);
-      if (!result.ok) {
-        await Promise.all(stored.map((id) => deletePhoto(id).catch(() => {})));
-        setError(result.error);
-      }
+      await onSave(photos);
     } catch (e) {
-      await Promise.all(stored.map((id) => deletePhoto(id).catch(() => {})));
       setError(e instanceof Error ? e.message : "Could not save the photos. Please try again.");
     } finally {
       setSaving(false);
@@ -138,10 +132,10 @@ export default function ProofCapture({ order, kind, deps = realDeps }: { order: 
         onChange={(e) => add(e.target.files?.[0])}
       />
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => input.current?.click()} disabled={busy || saving || full} className="btn btn-secondary">
+        <button type="button" onClick={() => input.current?.click()} disabled={busy || saving || full} className="btn btn-secondary min-h-12 flex-1">
           <Camera size={16} /> {busy ? "Getting location…" : photos.length ? "Add another photo" : "Take photo"}
         </button>
-        <button type="button" onClick={save} disabled={photos.length < MIN_PROOF_PHOTOS || busy || saving} className="btn btn-primary">
+        <button type="button" onClick={save} disabled={photos.length < MIN_PROOF_PHOTOS || busy || saving} className="btn btn-primary min-h-12 flex-1">
           {saving ? "Saving…" : photos.length === 0 ? "Save photos" : `Save ${photos.length} photo${photos.length === 1 ? "" : "s"}`}
         </button>
         <span className="muted text-xs">

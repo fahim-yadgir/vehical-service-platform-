@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
 import { Sparkles } from "lucide-react";
 import Topbar from "../../../components/navbar/Topbar";
 import Badge from "../../../components/ui/Badge";
 import { TRIAL_DAYS, useOwnerSubscription } from "../../../lib/ownerTenant";
 import { orderLimitStatus, usePlanCatalog } from "../../../lib/plans";
-import { restoreOrders, useOrders } from "../../../lib/orders";
-import { restoreStaff, tenantHeadcount, useAppSelector } from "../../../lib/redux-store";
+import { useCentreOrders } from "../../../lib/centreOrders";
+import { teamCounts, useStaff } from "../../../lib/staff";
 
 const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" });
 const fmtDate = (d: Date) => d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -42,16 +41,11 @@ export default function OwnerSubscription() {
   // Prices, limits and the plan list come from the server. The centre's own plan is set by the admin.
   const { plans, limits, loaded: plansLoaded, error: plansError } = usePlanCatalog();
   const sub = useOwnerSubscription();
-  const orders = useOrders();
-  const staff = useAppSelector((state) => state.staff);
-  useEffect(() => {
-    restoreOrders();
-    restoreStaff();
-  }, []);
-
+  const orders = useCentreOrders().orders;
+  const { staff: members } = useStaff();
   // Real usage of this centre, taken from its own orders (cancelled ones are not counted) and team.
   const usage = sub && plansLoaded ? orderLimitStatus(sub.tenant.plan, sub.tenant.subscriptionExpiresAt, orders, sub.tenant.id, limits) : null;
-  const team = sub ? tenantHeadcount(staff, sub.tenant.id) : null;
+  const team = members ? teamCounts(members) : null;
   const currentTier = sub ? (plans.find((p) => p.name === sub.tenant.plan)?.tier ?? undefined) : undefined;
   const theme = themeOf(currentTier);
   const coloured = theme !== DEFAULT_THEME;

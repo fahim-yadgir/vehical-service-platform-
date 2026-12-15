@@ -13,16 +13,14 @@ import AddTenantForm, {
 import WhatsAppCredentialsModal from "../../../../components/admin/WhatsAppCredentialsModal";
 import { generateTempPassword } from "../../../../lib/tempPassword";
 import { formatDate } from "../../../../lib/revenue";
-import { createAccount } from "../../../../lib/tenantAccounts";
 import {
-  restoreStaff,
   store,
   useAppSelector,
   type TenantFilter,
 } from "../../../../lib/redux-store";
 
 const TENANTS_API_URL =
-  `${process.env.NEXT_PUBLIC_APP_URL}/api/admin/tenants`;
+  `/api/admin/tenants`;
 
 const pageSize = 10;
 
@@ -108,7 +106,6 @@ function formatCurrency(amount: number) {
 }
 
 export default function Tenants() {
-  const staff = useAppSelector((state) => state.staff);
   const selectedFilter = useAppSelector((state) => state.tenantFilter);
   const [page, setPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
@@ -156,10 +153,6 @@ export default function Tenants() {
     });
   }, [tenants, searchQuery]);
 
-  useEffect(() => {
-    restoreStaff();
-  }, []);
-
   function createTenant(formData: NewTenant, apiResponse?: unknown) {
     const apiData = apiResponse as
       | { tenantId?: string; mobile?: string; temporaryPassword?: string; password?: string }
@@ -175,15 +168,6 @@ export default function Tenants() {
     setShowTenantForm(false);
 
     void mutate();
-
-    void createAccount({
-      mobile: formData.mobile,
-      email: formData.email || undefined,
-      name: formData.owner,
-      role: "owner",
-      tenantId: id,
-      password,
-    });
 
     setCredentials({
       owner: formData.owner,
@@ -297,7 +281,6 @@ export default function Tenants() {
               ...tenants.flatMap((tenant) =>
                 tenant.mobile ? [tenant.mobile] : [],
               ),
-              ...staff.map((member) => member.mobile),
             ]}
             onCreate={createTenant}
             onCancel={() => setShowTenantForm(false)}

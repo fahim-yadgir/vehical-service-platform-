@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import type { StaffMember } from "../../lib/redux-store";
+import type { StaffMember } from "../../lib/staff";
 import type { RateItem } from "../../lib/ownerRates";
 import LocationPicker, { type PickedLocation } from "../map/LocationPicker";
 
@@ -76,7 +76,7 @@ export default function OrderForm({
       customer: { name: f.name.trim(), mobile: f.mobile },
       vehicle: { type: f.type, brand: f.brand.trim(), model: f.model.trim(), registrationNo: registration, year },
       service,
-      date: new Date(f.date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }),
+      date: f.date, // yyyy-mm-dd, server isi format me leta hai
       amount,
       notes: f.notes.trim() || undefined,
       assignedStaffId: f.staffId || undefined,
