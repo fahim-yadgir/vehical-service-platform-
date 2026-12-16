@@ -16,7 +16,7 @@ export default function StaffDashboard() {
     <>
       <Topbar title="Dashboard" subtitle={me ? `Welcome, ${me.name}` : "Your assigned orders"} />
       <div className="container space-y-7">
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <KpiCard icon="receipt" label="All orders" value={orders.length} />
           <KpiCard icon="check" label="Completed" value={completed.length} />
           <KpiCard icon="clock" label="Incomplete" value={open.length} change="Open and in progress" />

@@ -1,6 +1,6 @@
 "use client";
 
-import type { StaffMember } from "../../lib/redux-store";
+import type { StaffMember } from "../../lib/staff";
 
 export default function AssignStaffSelect({
   staff,

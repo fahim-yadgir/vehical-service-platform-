@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Download, Search } from "lucide-react";
 
@@ -13,10 +13,6 @@ import OrderStatusSelect from "../../../components/manager/OrderStatusSelect";
 
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
 
-import {
-  restoreStaff,
-  useAppSelector,
-} from "../../../lib/redux-store";
 
 import {
   inOrderTab,
@@ -24,41 +20,27 @@ import {
 } from "../../../lib/orderTabs";
 
 import {
-  assignOrder,
-  changeOrderStatus,
-  forTenant,
   formatTimeSlot,
   isClosed,
   money,
-  restoreOrders,
   statusLabel,
   statusTone,
-  useOrders,
   vehicleName,
   type Order,
 } from "../../../lib/orders";
+import { useCentreOrders } from "../../../lib/centreOrders";
+import { useStaff } from "../../../lib/staff";
 
 export default function ManagerBookings() {
   const sub = useOwnerSubscription();
 
-  const allStaff = useAppSelector(
-    (state) => state.staff,
-  );
+  const { orders, assignOrder, changeOrderStatus } = useCentreOrders();
+  const allStaff = useStaff().staff ?? [];
 
-  const allOrders = useOrders();
 
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
 
-  useEffect(() => {
-    restoreStaff();
-    restoreOrders();
-  }, []);
-
-  const orders = forTenant(
-    allOrders,
-    sub?.tenant.id,
-  );
 
   // Booking requests are answered on the Dashboard.
   // An accepted request becomes a normal order and shows up here.
@@ -155,7 +137,7 @@ export default function ManagerBookings() {
       return;
     }
 
-    changeOrderStatus(id, from, to);
+    changeOrderStatus(id, to);
   };
 
   const assign = (
@@ -168,12 +150,7 @@ export default function ManagerBookings() {
     );
 
     if (member) {
-      assignOrder(
-        id,
-        status,
-        staffId,
-        member.name,
-      );
+      assignOrder(id, staffId);
     }
   };
 

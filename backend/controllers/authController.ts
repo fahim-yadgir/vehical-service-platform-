@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { getCentreDb } from "@/backend/db";
+import { requireRole } from "@/backend/utils/authGuard";
 import { verifyPassword, hashPassword } from "@/backend/utils/password";
 import { NextRequest, NextResponse } from "next/server";
+import { clear, guardAttempts, pruneSessions } from "@/backend/utils/rateLimit";
 import {
   createSession,
   getSessionUser,
@@ -18,7 +20,7 @@ const loginSchema = z.object({
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(200),
-  newPassword: z.string().min(8).max(200),
+  newPassword: z.string().min(8).max(200).regex(/[A-Za-z]/).regex(/\d/),
 });
 type UserRow = {
   id: string;
@@ -38,13 +40,16 @@ const DUMMY_HASH =
 const INVALID = { error: "Invalid mobile number or password" };
 
 export async function loginController(request: Request): Promise<NextResponse> {
-  // TODO: login attempts ki rate limit (5 fail par ruk jao)
   const raw = await request.json().catch(() => null);
   const parsed = loginSchema.safeParse(raw);
   if (!parsed.success) return NextResponse.json(INVALID, { status: 400 });
 
   const { mobile, password, portal } = parsed.data;
   const db = getCentreDb();
+
+  // Password check se pehle: 15 minute me ek mobile par 5, ek IP par 30 koshish.
+  const blocked = await guardAttempts(db, request, "login", mobile, { perSubject: 5, perIp: 30, windowSeconds: 900 });
+  if (blocked) return blocked;
 
   const user = await db
     .prepare(
@@ -73,6 +78,9 @@ export async function loginController(request: Request): Promise<NextResponse> {
       return NextResponse.json({ error: "This service centre is suspended. Please contact support." }, { status: 403 });
     }
   }
+
+  await clear(db, `login:s:${mobile}`);
+  await pruneSessions(db);
 
   const device = request.headers.get("user-agent")?.slice(0, 200) ?? null;
   const { token, expiresAt } = await createSession(db, user.id, device);
@@ -113,13 +121,15 @@ export async function logoutController(request: NextRequest): Promise<NextRespon
 }
 
 export async function changePasswordController(request: NextRequest): Promise<NextResponse> {
-  // TODO: rate limit (purana password guess karne se rokne ke liye)
   const db = getCentreDb();
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   const user = await getSessionUser(db, token);
   if (!user || !token) {
     return NextResponse.json({ error: "Not logged in" }, { status: 401 });
   }
+
+  const blocked = await guardAttempts(db, request, "pw", user.id, { perSubject: 5, perIp: 30, windowSeconds: 900 });
+  if (blocked) return blocked;
 
   const raw = await request.json().catch(() => null);
   const parsed = changePasswordSchema.safeParse(raw);
@@ -149,6 +159,7 @@ export async function changePasswordController(request: NextRequest): Promise<Ne
     return NextResponse.json({ error: "Current password is incorrect" }, { status: 400 });
   }
 
+  await clear(db, `pw:s:${user.id}`);
   const newHash = await hashPassword(newPassword);
   const now = new Date().toISOString();
   const currentTokenHash = await hashToken(token);
@@ -164,4 +175,33 @@ export async function changePasswordController(request: NextRequest): Promise<Ne
   ]);
 
   return NextResponse.json({ ok: true });
+}
+
+const profileSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  email: z.string().trim().toLowerCase().max(100).pipe(z.email()).or(z.literal("")),
+});
+
+/* PATCH /api/auth/profile  (manager ya staff apna naam aur email badle; mobile login hai) */
+export async function updateProfileController(request: NextRequest): Promise<NextResponse> {
+  try {
+    const guard = await requireRole(request, ["manager", "staff"]);
+    if (!guard.ok) return guard.response;
+
+    const parsed = profileSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return NextResponse.json({ error: "Enter your name and a valid email." }, { status: 400 });
+
+    await getCentreDb()
+      .prepare("UPDATE users SET name = ?, email = ?, updated_at = ? WHERE id = ?")
+      .bind(parsed.data.name, parsed.data.email || null, new Date().toISOString(), guard.user.id)
+      .run();
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("users.email")) {
+      return NextResponse.json({ error: "This email is already used by another account." }, { status: 409 });
+    }
+    console.error("updateProfileController failed", err);
+    return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
+  }
 }

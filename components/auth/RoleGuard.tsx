@@ -2,11 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { clearSession, getSessionRole, roleRoutes, saveSession, type Role } from "../../lib/auth";
-
-// Jin roles ka login backend se chalta hai, unka check server se hota hai.
-// Baaki roles ka backend bante hi unhe yahan jodte jao.
-const SERVER_ROLES: Role[] = ["admin"];
+import { clearSession, roleRoutes, saveSession, type Role } from "../../lib/auth";
 
 type Status = "checking" | "allowed" | "error";
 
@@ -28,24 +24,11 @@ export default function RoleGuard({
     async function check() {
       setStatus("checking");
 
-      // Purana tareeka: jab tak is role ka backend nahi banta
-      if (!SERVER_ROLES.includes(role)) {
-        const current = getSessionRole();
-        if (!current) {
-          router.replace(loginPath);
-          return;
-        }
-        if (current !== role) {
-          router.replace(roleRoutes[current]);
-          return;
-        }
-        setStatus("allowed");
-        return;
-      }
-
       // Server se poocho: cookie ke hisaab se kaun logged in hai
       try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        // Customer ki cookie alag hai, isliye uska me endpoint bhi alag.
+        const meUrl = role === "customer" ? "/api/customer/auth/me" : "/api/auth/me";
+        const res = await fetch(meUrl, { cache: "no-store" });
         if (cancelled) return;
 
         if (res.status === 401) {

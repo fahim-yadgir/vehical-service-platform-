@@ -1,7 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
-import { getSessionAccount } from "./tenantAccounts";
-import { vehicles as seed } from "./mock-data";
+import useSWR from "swr";
 import type { Order } from "./orders";
 
 export type CustomerVehicle = {
@@ -17,44 +15,42 @@ export type CustomerVehicle = {
   health?: number;
 };
 
-const KEY = "customer.vehicles";
-
-const keyNow = () => {
-  const mobile = getSessionAccount()?.mobile;
-  return mobile ? `${KEY}.${mobile}` : KEY;
+export type NewVehicle = {
+  type: string;
+  brand: string;
+  model: string;
+  registration: string;
+  year: number | null;
+  chassisNo: string;
+  engineNo: string;
 };
 
-/** Replace with an API call once the backend is ready. A new customer starts with an empty garage. */
-export function loadVehicles(): CustomerVehicle[] {
-  try {
-    const saved = window.localStorage.getItem(keyNow());
-    if (saved) return JSON.parse(saved) as CustomerVehicle[];
-  } catch {}
-  return getSessionAccount() ? [] : (seed as CustomerVehicle[]);
+const URL = "/api/customer/vehicles";
+
+async function fetchVehicles(url: string): Promise<CustomerVehicle[]> {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error("Could not load vehicles.");
+  return ((await res.json()) as { vehicles: CustomerVehicle[] }).vehicles;
 }
 
-export function saveVehicles(items: CustomerVehicle[]) {
-  try {
-    window.localStorage.setItem(keyNow(), JSON.stringify(items));
-  } catch {}
-}
-
-/** Shared by dashboard, vehicles and history pages. `ready` is false until localStorage is read. */
+/** Shared by dashboard, vehicles, booking and history pages. `ready` is false until the server has answered. */
 export function useVehicles() {
-  const [items, setItems] = useState<CustomerVehicle[]>([]);
-  const [ready, setReady] = useState(false);
+  const { data, error, mutate } = useSWR(URL, fetchVehicles, { revalidateOnFocus: false });
 
-  useEffect(() => {
-    setItems(loadVehicles());
-    setReady(true);
-  }, []);
-
-  const update = (next: CustomerVehicle[]) => {
-    setItems(next);
-    saveVehicles(next);
+  const addVehicle = async (input: NewVehicle) => {
+    const res = await fetch(URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error ?? "Could not save the vehicle.");
+    }
+    await mutate();
   };
 
-  return { vehicles: items, setVehicles: update, ready };
+  return { vehicles: data ?? [], addVehicle, ready: data !== undefined || error !== undefined };
 }
 
 export const vehicleName = (v: CustomerVehicle) => `${v.brand} ${v.model}`;

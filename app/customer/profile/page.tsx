@@ -6,9 +6,10 @@ import Topbar from "../../../components/navbar/Topbar";
 import Input from "../../../components/ui/Input";
 import Button from "../../../components/ui/Button";
 import LocationPicker, { type PickedLocation } from "../../../components/map/LocationPicker";
-import { DEFAULT_LOCATION, loadLocation, saveLocation } from "../../../lib/customerLocation";
+import { DEFAULT_LOCATION } from "../../../lib/customerLocation";
 import { useVehicles } from "../../../lib/customerVehicles";
-import { defaultProfile, loadProfile, saveProfile } from "../../../lib/customerProfile";
+import { emptyProfile } from "../../../lib/customerProfile";
+import { useCustomerProfile } from "../../../lib/useCustomerProfile";
 import { CheckCircle2, UserRound, ShieldCheck, Edit3, X, MapPin, KeyRound } from "lucide-react";
 
 export default function Profile() {
@@ -24,21 +25,22 @@ export default function Profile() {
   const [passwordError, setPasswordError] = useState("");
   
   const { vehicles } = useVehicles();
-  const [profileData, setProfileData] = useState(defaultProfile);
-  const [backup, setBackup] = useState(defaultProfile);
+  const [profileData, setProfileData] = useState(emptyProfile);
+  const [backup, setBackup] = useState(emptyProfile);
+  const { profile, error: loadError, save } = useCustomerProfile();
+  const [saveError, setSaveError] = useState("");
   const [location, setLocation] = useState<PickedLocation | null>(DEFAULT_LOCATION);
   const [locBackup, setLocBackup] = useState<PickedLocation | null>(DEFAULT_LOCATION);
 
   useEffect(() => {
-    const p = loadProfile();
-    setProfileData(p);
-    setBackup(p);
-    const loc = loadLocation();
-    if (loc) {
-      setLocation(loc);
-      setLocBackup(loc);
-    }
-  }, []);
+    if (!profile) return;
+    const { location: savedLocation, ...fields } = profile;
+    const next = { ...emptyProfile, ...fields };
+    setProfileData(next);
+    setBackup(next);
+    setLocation(savedLocation ?? DEFAULT_LOCATION);
+    setLocBackup(savedLocation ?? DEFAULT_LOCATION);
+  }, [profile]);
 
   const startEdit = () => {
     setBackup(profileData);
@@ -67,19 +69,26 @@ export default function Profile() {
     }));
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (location?.address === "Finding address...") return;
-    saveProfile(profileData);
-    if (location) saveLocation(location);
-    setBackup(profileData);
-    setLocBackup(location);
+    setSaveError("");
+    const { gender: _gender, ...fields } = profileData;
+    try {
+      await save({
+        ...fields,
+        location: location ? { lat: location.lat, lng: location.lng, address: location.address } : null,
+      });
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Could not save your profile.");
+      return;
+    }
     setIsEditing(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
 
-  const handlePasswordChange = (e: React.FormEvent) => {
+  const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordError("");
 
@@ -93,17 +102,23 @@ export default function Profile() {
       return;
     }
 
-    if (newPassword.length < 6) {
-      setPasswordError("New password must be at least 6 characters long.");
+    const res = await fetch("/api/customer/auth/change-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }).catch(() => null);
+
+    if (!res?.ok) {
+      const body = (await res?.json().catch(() => null)) as { error?: string } | null | undefined;
+      setPasswordError(body?.error ?? "Could not change the password.");
       return;
     }
 
-    // Simulate successful password update
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
     setIsChangingPassword(false);
-    
+
     // Show toast popup
     setPasswordToast(true);
     setTimeout(() => {
@@ -167,6 +182,10 @@ export default function Profile() {
             )}
           </div>
 
+          {(loadError || saveError) && (
+            <p className="mt-4 text-sm font-semibold text-rose-600">{saveError || loadError}</p>
+          )}
+
           {/* Form Fields */}
           <form onSubmit={handleSave} className="mt-6 space-y-6">
             
@@ -189,8 +208,8 @@ export default function Profile() {
                   type="tel"
                   maxLength={10}
                   value={profileData.mobile}
-                  onChange={(e) => handleChange("mobile", e.target.value.replace(/\D/g, ""))}
-                  disabled={!isEditing}
+                  onChange={() => {}}
+                  disabled
                   required
                 />
                 <Input
@@ -283,7 +302,7 @@ export default function Profile() {
 
               {isEditing ? (
                 <div className="flex gap-3">
-                  <Button type="submit">
+                  <Button type="submit" disabled={!profile}>
                     Save Changes
                   </Button>
                 </div>

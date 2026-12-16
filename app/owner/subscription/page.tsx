@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import Topbar from "../../../components/navbar/Topbar";
-import Button from "../../../components/ui/Button";
 import Badge from "../../../components/ui/Badge";
 import { TRIAL_DAYS, useOwnerSubscription } from "../../../lib/ownerTenant";
-import { orderLimitStatus, plans, planLimitOf, planPriceOf, planTierOf, usePlanLimits, usePlanPrices } from "../../../lib/plans";
-import { restoreOrders, useOrders } from "../../../lib/orders";
-import { restoreStaff, tenantHeadcount, useAppSelector } from "../../../lib/redux-store";
+import { orderLimitStatus, usePlanCatalog } from "../../../lib/plans";
+import { useCentreOrders } from "../../../lib/centreOrders";
+import { teamCounts, useStaff } from "../../../lib/staff";
 
 const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" });
 const fmtDate = (d: Date) => d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -40,22 +38,16 @@ const TIER_THEMES: Record<string, Theme> = {
 const themeOf = (tier?: string): Theme => (tier && TIER_THEMES[tier]) || DEFAULT_THEME;
 
 export default function OwnerSubscription() {
-  const [requested, setRequested] = useState(false);
-  const { prices } = usePlanPrices();
-  const { limits, loaded: limitsLoaded } = usePlanLimits();
-  // The plan comes from the tenant the admin created.
+  // Prices, limits and the plan list come from the server. The centre's own plan is set by the admin.
+  const { plans, limits, loaded: plansLoaded, error: plansError } = usePlanCatalog();
   const sub = useOwnerSubscription();
-  const orders = useOrders();
-  const staff = useAppSelector((state) => state.staff);
-  useEffect(() => {
-    restoreOrders();
-    restoreStaff();
-  }, []);
-
+  const orders = useCentreOrders().orders;
+  const { staff: members } = useStaff();
   // Real usage of this centre, taken from its own orders (cancelled ones are not counted) and team.
-  const usage = sub && limitsLoaded ? orderLimitStatus(sub.tenant.plan, sub.tenant.subscriptionExpiresAt, orders, sub.tenant.id, limits) : null;
-  const team = sub ? tenantHeadcount(staff, sub.tenant.id) : null;
-  const theme = themeOf(sub ? planTierOf(sub.tenant.plan) : undefined);
+  const usage = sub && plansLoaded ? orderLimitStatus(sub.tenant.plan, sub.tenant.subscriptionExpiresAt, orders, sub.tenant.id, limits) : null;
+  const team = members ? teamCounts(members) : null;
+  const currentTier = sub ? (plans.find((p) => p.name === sub.tenant.plan)?.tier ?? undefined) : undefined;
+  const theme = themeOf(currentTier);
   const coloured = theme !== DEFAULT_THEME;
 
   const badge = !sub
@@ -98,7 +90,7 @@ export default function OwnerSubscription() {
             )}
             {sub?.locked && (
               <p role="alert" className="mb-4 rounded-2xl bg-rose-50 p-4 text-sm font-semibold text-rose-700">
-                {sub.suspended ? "This account is suspended. Contact AutoServe support." : "Your access is paused. Choose a plan to continue."}
+                {sub.suspended ? "This account is suspended. Contact AutoServe support." : "Your access is paused. Contact AutoServe support to renew your plan."}
               </p>
             )}
             {usage?.reached && !sub?.locked && (
@@ -134,23 +126,21 @@ export default function OwnerSubscription() {
                 <p className="muted mt-1 text-xs">{team ? `1 owner, ${team.managers} manager${team.managers === 1 ? "" : "s"}, ${team.staff} staff` : ""}</p>
               </div>
             </div>
-            <div className="mt-6 flex items-center justify-between gap-3">
-              <p className="text-sm font-bold text-emerald-600">{requested ? "Demo renewal request captured" : "Frontend-only subscription flow"}</p>
-              <Button onClick={() => setRequested(true)}>{sub?.isTrial ? "Choose a plan" : "Renew / Upgrade"}</Button>
-            </div>
           </div>
         </div>
 
         <section className="card p-6">
           <h3 className="font-black text-slate-900">Plans</h3>
+          {plansError && (
+            <p role="alert" className="mt-3 text-sm font-semibold text-rose-600">Could not load the plans. Please refresh the page.</p>
+          )}
+          {!plansLoaded && !plansError && <p className="muted mt-3 text-sm">Loading plans…</p>}
           <ul className="mt-3 divide-y divide-slate-100 text-sm">
             {plans.map((p) => {
-              const price = planPriceOf(p.name, prices);
-              const limit = limitsLoaded ? planLimitOf(p.name, limits) : 0;
               const current = sub?.tenant.plan === p.name;
               const tier = p.tier ? TIER_THEMES[p.tier] : undefined;
               return (
-                <li key={p.name} className="flex items-center justify-between gap-3 py-3">
+                <li key={p.id} className="flex items-center justify-between gap-3 py-3">
                   <span className="flex items-start gap-2">
                     <span
                       aria-hidden="true"
@@ -161,16 +151,14 @@ export default function OwnerSubscription() {
                       <span className={current ? "font-black text-orange-600" : "font-semibold"}>
                         {p.name}{current ? " (current)" : ""}
                       </span>
-                      {limitsLoaded && (
-                        <span className="muted block text-xs">{limit > 0 ? `Up to ${limit} orders / month` : "Unlimited orders"}</span>
-                      )}
+                      <span className="muted block text-xs">{p.orderLimit > 0 ? `Up to ${p.orderLimit} orders / month` : "Unlimited orders"}</span>
                     </span>
                   </span>
                   <b>
                     {p.months === 0
                       ? `Free · ${p.days} days`
-                      : price > 0
-                        ? `₹${price.toLocaleString("en-IN")}`
+                      : p.price > 0
+                        ? `₹${p.price.toLocaleString("en-IN")}`
                         : "Price not set yet"}
                   </b>
                 </li>

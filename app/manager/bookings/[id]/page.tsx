@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import Topbar from "../../../../components/navbar/Topbar";
@@ -8,34 +7,25 @@ import OrderDetails from "../../../../components/orders/OrderDetails";
 import AssignStaffSelect from "../../../../components/manager/AssignStaffSelect";
 import OrderStatusSelect from "../../../../components/manager/OrderStatusSelect";
 import { useOwnerSubscription } from "../../../../lib/ownerTenant";
-import { restoreStaff, useAppSelector } from "../../../../lib/redux-store";
 import {
-  assignOrder,
-  changeOrderStatus,
-  forTenant,
   isClosed,
-  restoreOrders,
-  useOrders,
   vehicleName,
 } from "../../../../lib/orders";
+import { useCentreOrders } from "../../../../lib/centreOrders";
+import { useStaff } from "../../../../lib/staff";
 
 export default function ManagerOrderDetails() {
   const { id } = useParams<{ id: string }>();
   const sub = useOwnerSubscription();
-  const allStaff = useAppSelector((s) => s.staff);
-  const orders = forTenant(useOrders(), sub?.tenant.id);
-
-  useEffect(() => {
-    restoreStaff();
-    restoreOrders();
-  }, []);
+  const { orders, ready, assignOrder, changeOrderStatus } = useCentreOrders();
+  const allStaff = useStaff().staff ?? [];
 
   const order = orders.find((o) => o.id === id);
 
   if (!order) {
     return (
       <>
-        <Topbar title="Order not found" subtitle="This order doesn't exist." />
+        <Topbar title={ready ? "Order not found" : "Loading…"} subtitle={ready ? "This order doesn't exist." : ""} />
         <div className="container">
           <Link href="/manager/bookings" className="btn btn-secondary">
             Back to orders
@@ -53,21 +43,28 @@ export default function ManagerOrderDetails() {
 
   const assign = (staffId: string) => {
     const member = staff.find((m) => m.id === staffId);
-    if (member) assignOrder(order.id, order.status, staffId, member.name);
+    if (member) assignOrder(order.id, staffId);
   };
 
   const changeStatus = (next: string) => {
     if (next === "cancelled" && !window.confirm("Cancel this booking?")) return;
-    changeOrderStatus(order.id, order.status, next);
+    changeOrderStatus(order.id, next);
   };
 
   return (
     <>
       <Topbar title={`Order ${order.id}`} subtitle={`${vehicleName(order)} · ${order.service}`} />
       <div className="container space-y-5">
-        <Link href="/manager/bookings" className="btn btn-secondary">
+        <div className="flex flex-wrap gap-2">
+          <Link href="/manager/bookings" className="btn btn-secondary">
           ← Back to orders
         </Link>
+          {["ready_for_delivery", "delivery_otp_verified", "completed"].includes(order.status) && (
+            <Link href={`/manager/bookings/${order.id}/bill`} className="btn btn-primary">
+              Bill
+            </Link>
+          )}
+        </div>
 
         <OrderDetails
           order={order}

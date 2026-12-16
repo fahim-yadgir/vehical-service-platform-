@@ -6,12 +6,10 @@ import Badge from "../../../components/ui/Badge";
 import Button from "../../../components/ui/Button";
 import AddStaffForm, { type NewStaff } from "../../../components/owner/AddStaffForm";
 import WhatsAppCredentialsModal from "../../../components/admin/WhatsAppCredentialsModal";
-import { generateTempPassword } from "../../../lib/tempPassword";
-import { createAccount, removeAccount } from "../../../lib/tenantAccounts";
-import { ymd } from "../../../lib/revenue";
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
-import { restoreStaff, store, useAppSelector, type StaffMember } from "../../../lib/redux-store";
-import { isClosed, restoreOrders, useOrders } from "../../../lib/orders";
+import { useStaff, type StaffMember } from "../../../lib/staff";
+import { isClosed } from "../../../lib/orders";
+import { useCentreOrders } from "../../../lib/centreOrders";
 
 type Credentials = { owner: string; centre: string; mobile: string; password: string; staffRole: string; reset: boolean };
 
@@ -20,21 +18,18 @@ const fmt = (d: string) =>
 
 export default function ManagerStaff() {
   const sub = useOwnerSubscription();
-  const tenant = sub?.tenant;
-  const allStaff = useAppSelector((s) => s.staff);
-  const tenants = useAppSelector((s) => s.tenants);
-  const orders = useOrders();
+  const centreName = sub?.tenant.name ?? "";
+  // Manager ko server sirf staff (drivers) deta hai, managers nahi.
+  const { staff, loaded, error: loadError, reload, createMember, updateMember, resetPassword: requestReset, removeMember } = useStaff();
+  const { orders } = useCentreOrders();
 
   const [showForm, setShowForm] = useState(false);
   const [credentials, setCredentials] = useState<Credentials | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [staffToRemove, setStaffToRemove] = useState<StaffMember | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
-
-  useEffect(() => {
-    restoreStaff();
-    restoreOrders();
-  }, []);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -45,56 +40,52 @@ export default function ManagerStaff() {
     return () => window.removeEventListener("click", handleClickOutside);
   }, []);
 
-  const mine = allStaff.filter((m) => m.tenantId === tenant?.id && m.role === "staff");
-  const takenMobiles = [...tenants.flatMap((t) => (t.mobile ? [t.mobile] : [])), ...allStaff.map((m) => m.mobile)];
+  const mine = (staff ?? []).filter((m) => m.role === "staff");
   const openOrders = (id: string) =>
     orders.filter((o) => o.assignedStaffId === id && !isClosed(o.status)).length;
 
+  // Error yahan nahi pakda jaata: AddStaffForm use form ke andar dikhata hai.
   async function createStaff(data: NewStaff) {
-    if (!tenant) return;
-    const latest = allStaff.reduce((max, m) => Math.max(max, Number(m.id.replace(/\D/g, "")) || 0), 0);
-    store.dispatch({
-      type: "staff/added",
-      payload: {
-        id: `STF${String(latest + 1).padStart(3, "0")}`,
-        tenantId: tenant.id,
-        name: data.name,
-        mobile: data.mobile,
-        email: data.email || undefined,
-        role: "staff",
-        status: "Active",
-        createdAt: ymd(new Date()),
-      },
-    });
-    store.dispatch({ type: "tenants/updated", payload: { ...tenant, users: tenant.users + 1 } });
+    const { credentials: c } = await createMember({ name: data.name, mobile: data.mobile, email: data.email, role: "staff" });
     setShowForm(false);
-    const password = generateTempPassword();
-    await createAccount({ mobile: data.mobile, email: data.email || undefined, name: data.name, role: "staff", tenantId: tenant.id, password });
-    setCredentials({ owner: data.name, centre: tenant.name, mobile: data.mobile, password, staffRole: "Staff (Driver)", reset: false });
+    setCredentials({ owner: data.name, centre: centreName, mobile: c.mobile, password: c.temporaryPassword, staffRole: "Staff (Driver)", reset: false });
   }
 
-  function toggleStatus(m: StaffMember) {
-    if (m.role !== "staff") return;
+  async function toggleStatus(m: StaffMember) {
     const next = m.status === "Active" ? "Suspended" : "Active";
-    store.dispatch({ type: "staff/updated", payload: { ...m, status: next } });
-    setNotice(`${m.name} is now ${next.toLowerCase()}.${next === "Suspended" ? " They can no longer sign in." : ""}`);
+    setErrorMsg(null);
+    try {
+      await updateMember(m.id, { status: next });
+      setNotice(`${m.name} is now ${next.toLowerCase()}.${next === "Suspended" ? " They can no longer sign in." : ""}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not update this person.");
+    }
   }
 
   async function resetPassword(m: StaffMember) {
-    if (!tenant || m.role !== "staff") return;
-    const password = generateTempPassword();
-    await createAccount({ mobile: m.mobile, email: m.email, name: m.name, role: "staff", tenantId: tenant.id, password });
-    setCredentials({ owner: m.name, centre: tenant.name, mobile: m.mobile, password, staffRole: "Staff (Driver)", reset: true });
+    setErrorMsg(null);
+    try {
+      const c = await requestReset(m.id);
+      setCredentials({ owner: m.name, centre: centreName, mobile: c.mobile, password: c.temporaryPassword, staffRole: "Staff (Driver)", reset: true });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not reset the password.");
+    }
   }
 
-  function confirmRemoveStaff() {
-    if (!tenant || !staffToRemove || staffToRemove.role !== "staff") return;
+  async function confirmRemoveStaff() {
+    if (!staffToRemove || removing) return;
     const m = staffToRemove;
-    store.dispatch({ type: "staff/deleted", payload: m.id });
-    removeAccount(m.mobile);
-    store.dispatch({ type: "tenants/updated", payload: { ...tenant, users: Math.max(1, tenant.users - 1) } });
-    setNotice(`${m.name} was removed.`);
-    setStaffToRemove(null);
+    setRemoving(true);
+    setErrorMsg(null);
+    try {
+      await removeMember(m.id);
+      setNotice(`${m.name} was removed.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not remove this person.");
+    } finally {
+      setStaffToRemove(null);
+      setRemoving(false);
+    }
   }
 
   const openCount = staffToRemove ? openOrders(staffToRemove.id) : 0;
@@ -109,10 +100,21 @@ export default function ManagerStaff() {
             <h2 className="text-base font-bold text-slate-900">Team Directory</h2>
             <p className="text-xs text-slate-500 mt-0.5">Active staff members and delivery drivers assigned to your service centre.</p>
           </div>
-          <Button onClick={() => setShowForm((v) => !v)} className="shadow-sm">
+          <Button disabled={!loaded} onClick={() => setShowForm((v) => !v)} className="shadow-sm">
             {showForm ? "Close Form" : "+ Add Staff"}
           </Button>
         </div>
+
+        {(errorMsg || (loadError && !loaded)) && (
+          <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm font-medium text-rose-800">
+            <span>{errorMsg ?? loadError}</span>
+            {errorMsg ? (
+              <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error" className="text-lg font-bold leading-none opacity-60 hover:opacity-100">×</button>
+            ) : (
+              <button type="button" onClick={() => reload()} className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-bold hover:bg-rose-100">Try again</button>
+            )}
+          </div>
+        )}
 
         {notice && (
           <div role="status" className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-5 py-4 text-sm font-medium text-emerald-900 shadow-sm backdrop-blur-sm">
@@ -126,7 +128,7 @@ export default function ManagerStaff() {
 
         {showForm && (
           <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <AddStaffForm roles={["staff"]} existingMobiles={takenMobiles} onCreate={createStaff} onCancel={() => setShowForm(false)} />
+            <AddStaffForm roles={["staff"]} onCreate={createStaff} onCancel={() => setShowForm(false)} />
           </div>
         )}
 
@@ -219,7 +221,8 @@ export default function ManagerStaff() {
             </table>
           </div>
 
-          {mine.length === 0 && (
+          {!loaded && !loadError && <p className="py-10 text-center text-sm text-slate-500">Loading your team…</p>}
+          {loaded && mine.length === 0 && (
             <div className="py-16 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-3">
                 <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -261,10 +264,11 @@ export default function ManagerStaff() {
               </button>
               <button
                 type="button"
+                disabled={removing}
                 onClick={confirmRemoveStaff}
-                className="rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700 shadow-sm transition-colors"
+                className="rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700 shadow-sm transition-colors disabled:opacity-50"
               >
-                Yes, Remove
+                {removing ? "Removing…" : "Yes, Remove"}
               </button>
             </div>
           </div>

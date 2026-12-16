@@ -12,6 +12,7 @@ import { liveServiceOptions, useLiveCenters } from "../../../lib/liveCenters";
 import { isClosed, money, statusLabel, statusProgress, statusTone } from "../../../lib/orders";
 import { distanceKm, formatKm } from "../../../lib/geo";
 import { loadProfile } from "../../../lib/customerProfile";
+import { useCustomerProfile } from "../../../lib/useCustomerProfile";
 import { DEFAULT_LOCATION, loadLocation } from "../../../lib/customerLocation";
 
 import { ArrowRight, Battery, Bike, Car, Clock, Disc3, Droplets, MapPin, Navigation, Plus, Star, Truck, Wind, Wrench, type LucideIcon } from "lucide-react";
@@ -31,12 +32,20 @@ export default function DashboardPage() {
   const { centers: liveCenters } = useLiveCenters();
   const [location, setLocation] = useState(DEFAULT_LOCATION);
   const [firstName, setFirstName] = useState("");
+  const { profile } = useCustomerProfile();
 
   useEffect(() => {
     setFirstName(loadProfile().fullName.trim().split(" ")[0]);
     const saved = loadLocation();
     if (saved) setLocation(saved);
   }, []);
+
+  // Server se profile aate hi naam aur location update karo (naye device par cache khali hota hai).
+  useEffect(() => {
+    if (!profile) return;
+    setFirstName(profile.fullName.trim().split(" ")[0]);
+    if (profile.location) setLocation(profile.location);
+  }, [profile]);
 
   // Only centres that are live (active plan, listed, with a map pin), nearest first.
   const centers = useMemo(

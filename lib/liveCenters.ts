@@ -1,74 +1,82 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { describeSubscription } from "./ownerTenant";
-import { isListedOnApp, loadOwnerProfile } from "./ownerProfile";
-import { loadOwnerRates } from "./ownerRates";
-import { restoreStaff, restoreTenants, useAppSelector, type StaffMember, type Tenant } from "./redux-store";
+import { useMemo } from "react";
+import useSWR from "swr";
+import type { OwnerRates } from "./ownerRates";
 import type { ServiceCenter } from "./serviceCenters";
-import { ratingStats, restoreReviews, reviewsForTenant, useReviews, type Review } from "./reviews";
-import { restoreOrders, useOrders, type Order } from "./orders";
-import { orderLimitStatus } from "./plans";
 
 /**
- * A service centre as the customer sees it, built from what the admin and the owner entered.
- * `acceptingOrders` is false when the centre has used all the orders its plan allows this month.
+ * A service centre as the customer sees it, from the server (`/api/centres`).
+ * The list arrives already ranked by the server (plan limit + rating); centres whose monthly order limit is used up come last, with `full` set.
  */
-export type LiveCenter = ServiceCenter & { tenant: Tenant; since: number; managers: number; staff: number; acceptingOrders: boolean };
+export type LiveCenter = ServiceCenter & {
+  since: number;
+  managers: number;
+  staff: number;
+  completedOrders: number;
+  rates: OwnerRates;
+  full: boolean;
+  acceptingOrders: boolean;
+};
 
-function build(t: Tenant, allStaff: StaffMember[], allReviews: Review[], allOrders: Order[]): LiveCenter | null {
-  if (describeSubscription(t).locked) return null; // suspended or plan ended
-  const p = loadOwnerProfile(t.id);
-  if (!p || !isListedOnApp(p) || p.lat === undefined || p.lng === undefined) return null;
+type ApiCentre = {
+  id: string;
+  name: string;
+  mobile: string;
+  createdAt: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  lat: number;
+  lng: number;
+  managers: number;
+  staff: number;
+  completedOrders: number;
+  full: boolean;
+  rating: number;
+  reviewCount: number;
+  rates: OwnerRates;
+};
 
-  const rates = loadOwnerRates(t.id);
-  const team = allStaff.filter((m) => m.tenantId === t.id && m.status === "Active");
-  const mobile = t.mobile ?? "";
-  const stats = ratingStats(reviewsForTenant(allReviews, t.id));
-  const limit = orderLimitStatus(t.plan, t.subscriptionExpiresAt, allOrders, t.id);
+async function fetchCentres(url: string): Promise<ApiCentre[]> {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Could not load service centres (${res.status}).`);
+  const body = (await res.json()) as { centres: ApiCentre[] };
+  return body.centres;
+}
+
+function build(c: ApiCentre): LiveCenter {
   return {
-    id: t.id, // the tenant id is the centre id
-    name: t.name,
+    id: c.id,
+    name: c.name,
     category: "Multi-brand Garage",
     brands: [],
-    services: [...new Set((rates?.services ?? []).map((r) => r.name))],
-    rating: stats.average, // no reviews stored yet
-    reviewCount: stats.count,
-    location: { lat: p.lat, lng: p.lng },
-    area: p.city,
-    address: [p.address, p.city, p.state, p.pincode].filter(Boolean).join(", "),
-    phone: mobile.length === 10 ? `+91 ${mobile.slice(0, 5)} ${mobile.slice(5)}` : mobile,
+    services: [...new Set(c.rates.services.map((r) => r.name))],
+    rating: c.rating,
+    reviewCount: c.reviewCount,
+    location: { lat: c.lat, lng: c.lng },
+    area: c.city,
+    address: [c.address, c.city, c.state, c.pincode].filter(Boolean).join(", "),
+    phone: c.mobile.length === 10 ? `+91 ${c.mobile.slice(0, 5)} ${c.mobile.slice(5)}` : c.mobile,
     hours: "Call to confirm",
-    pickupDrop: team.some((m) => m.role === "staff"),
-    tenant: t,
-    since: Number(t.createdAt.slice(0, 4)),
-    managers: team.filter((m) => m.role === "Manager").length,
-    staff: team.filter((m) => m.role === "staff").length,
-    acceptingOrders: !limit.reached,
+    pickupDrop: c.staff > 0,
+    since: Number(c.createdAt.slice(0, 4)),
+    managers: c.managers,
+    staff: c.staff,
+    completedOrders: c.completedOrders,
+    rates: c.rates,
+    full: c.full,
+    acceptingOrders: !c.full,
   };
 }
 
-/** Every centre a customer can see. `ready` is false until saved data has been read. */
+/** Every centre a customer can see. `ready` is false until the server has answered. */
 export function useLiveCenters() {
-  const tenants = useAppSelector((s) => s.tenants);
-  const staff = useAppSelector((s) => s.staff);
-  const reviews = useReviews();
-  const orders = useOrders();
-  const [ready, setReady] = useState(false);
+  const { data, error } = useSWR("/api/customer/centres", fetchCentres);
 
-  useEffect(() => {
-    restoreTenants();
-    restoreStaff();
-    restoreReviews();
-    restoreOrders();
-    setReady(true);
-  }, []);
-
-  const centers = useMemo(
-    () => (ready ? tenants.flatMap((t) => { const c = build(t, staff, reviews, orders); return c ? [c] : []; }) : []),
-    [ready, tenants, staff, reviews, orders],
-  );
-  return { centers, ready };
+  const centers = useMemo(() => (data ?? []).map(build), [data]);
+  return { centers, ready: data !== undefined || error !== undefined };
 }
 
 /** Service names that at least one live centre offers. */

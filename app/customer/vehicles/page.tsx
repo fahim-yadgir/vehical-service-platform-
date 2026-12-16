@@ -12,7 +12,9 @@ import Link from "next/link";
 import { useBackHandler } from "@/lib/native/backStack";
 
 export default function VehiclesPage() {
-  const { vehicles: items, setVehicles } = useVehicles();
+  const { vehicles: items, addVehicle } = useVehicles();
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
   const { orders } = useCustomerOrders();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -24,6 +26,7 @@ export default function VehiclesPage() {
     brand: "",
     model: "",
     type: "",
+    registration: "",
     chassisNo: "",
     engineNo: "",
     year: "",
@@ -75,39 +78,24 @@ export default function VehiclesPage() {
   };
 
   // Using React.SyntheticEvent instead of standard FormEvent
-  const handleAddVehicle = (e: React.SyntheticEvent) => {
+  const handleAddVehicle = async (e: React.SyntheticEvent) => {
     e.preventDefault();
+    if (saving) return;
 
-    if (!formData.brand || !formData.model || !formData.type.trim()) {
-      alert("Please fill in Brand, Model, and Type.");
-      return;
+    setSaving(true);
+    setFormError("");
+    try {
+      await addVehicle({
+        ...formData,
+        year: formData.year ? Number(formData.year) : null,
+      });
+      setIsModalOpen(false);
+      setFormData({ brand: "", model: "", type: "", registration: "", chassisNo: "", engineNo: "", year: "" });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Could not save the vehicle.");
+    } finally {
+      setSaving(false);
     }
-
-    const newVehicle = {
-      id: `V${Date.now()}`,
-      brand: formData.brand,
-      model: formData.model,
-      type: formData.type.trim(),
-      registration: `MH12DE${1000 + items.length}`,
-      year: formData.year
-        ? Number(formData.year)
-        : new Date().getFullYear(),
-      lastService: "No Service Yet",
-      chassisNo: formData.chassisNo || "N/A",
-      engineNo: formData.engineNo || "N/A",
-    };
-
-    setVehicles([...items, newVehicle]);
-    setIsModalOpen(false);
-
-    setFormData({
-      brand: "",
-      model: "",
-      type: "",
-      chassisNo: "",
-      engineNo: "",
-      year: "",
-    });
   };
 
   return (
@@ -158,7 +146,7 @@ export default function VehiclesPage() {
               <div className="mt-5 space-y-2.5 text-xs border-t border-slate-100 pt-4">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Year</span>
-                  <b className="text-slate-800">{v.year}</b>
+                  <b className="text-slate-800">{v.year || "N/A"}</b>
                 </div>
 
                 <div className="flex justify-between">
@@ -288,6 +276,27 @@ export default function VehiclesPage() {
                   />
                 </div>
 
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Registration No <span className="text-red-500">*</span>
+                  </label>
+
+                  <input
+                    maxLength={15}
+                    type="text"
+                    required
+                    placeholder="e.g. MH12AB1234"
+                    value={formData.registration}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        registration: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-sm font-mono focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
+
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-500 mb-1">
@@ -350,6 +359,8 @@ export default function VehiclesPage() {
                   />
                 </div>
 
+                {formError && <p className="text-sm font-semibold text-rose-600">{formError}</p>}
+
                 <div className="mt-6 flex justify-end gap-3 pt-4 border-t border-slate-100">
                   <button
                     type="button"
@@ -359,7 +370,7 @@ export default function VehiclesPage() {
                     Cancel
                   </button>
 
-                  <Button type="submit">Save Vehicle</Button>
+                  <Button type="submit">{saving ? "Saving..." : "Save Vehicle"}</Button>
                 </div>
               </form>
             </div>

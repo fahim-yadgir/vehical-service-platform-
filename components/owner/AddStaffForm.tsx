@@ -11,8 +11,10 @@ export type NewStaff = {
 };
 
 type Props = {
-  existingMobiles: string[];
-  onCreate: (data: NewStaff) => void;
+  /** Optional quick check. Asli check server karta hai (mobile poore system me ek hi baar). */
+  existingMobiles?: string[];
+  /** Server par save karta hai. Fail ho to message ke saath throw karta hai; form khula rehta hai aur wo message dikhata hai. */
+  onCreate: (data: NewStaff) => Promise<unknown>;
   onCancel: () => void;
   roles?: NewStaff["role"][];
 };
@@ -23,7 +25,7 @@ const roleLabel = {
 };
 
 export default function AddStaffForm({
-  existingMobiles,
+  existingMobiles = [],
   onCreate,
   onCancel,
   roles = ["Manager", "staff"],
@@ -37,6 +39,8 @@ export default function AddStaffForm({
   const [errors, setErrors] = useState<Partial<Record<keyof NewStaff, string>>>(
     {},
   );
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const set = (field: keyof NewStaff, value: string) => {
     setForm({
@@ -45,10 +49,12 @@ export default function AddStaffForm({
         field === "mobile" ? value.replace(/\D/g, "").slice(0, 10) : value,
     });
     setErrors({ ...errors, [field]: undefined });
+    setFormError("");
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return; // double click par do baar nahi
     const next: typeof errors = {};
     if (!form.name.trim()) next.name = "Enter the person's name.";
     if (!isMobile(form.mobile))
@@ -58,8 +64,18 @@ export default function AddStaffForm({
     if (form.email.trim() && !isEmail(form.email))
       next.email = "Enter a valid email address.";
     setErrors(next);
-    if (Object.keys(next).length === 0)
-      onCreate({ ...form, name: form.name.trim(), email: form.email.trim() });
+    setFormError("");
+    if (Object.keys(next).length > 0) return;
+
+    setSaving(true);
+    try {
+      await onCreate({ ...form, name: form.name.trim(), email: form.email.trim() });
+    } catch (err) {
+      // Server ka error (jaise mobile pehle se registered) form ke andar dikhao.
+      setFormError(err instanceof Error ? err.message : "Could not add the team member. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const field = (
@@ -102,7 +118,7 @@ export default function AddStaffForm({
         </p>
       </div>
       <form onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
-        {field("name", "Full name", { placeholder: "e.g. Riya Sharma" })}
+        {field("name", "Full name", { placeholder: "e.g. Riya Sharma", maxLength: 60 })}
         
         {/* Role dropdown ab sirf ek hi baar render hoga */}
         <label className="block space-y-2">
@@ -129,12 +145,18 @@ export default function AddStaffForm({
           type: "email",
           placeholder: "name@example.com",
         })}
+        {formError && (
+          <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700 sm:col-span-2">
+            {formError}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
-          <Button type="submit">Add &amp; get login details</Button>
+          <Button type="submit" loading={saving}>Add &amp; get login details</Button>
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+            disabled={saving}
+            className="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
           >
             Cancel
           </button>

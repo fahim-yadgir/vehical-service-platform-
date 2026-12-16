@@ -7,10 +7,10 @@ import Topbar from "../../../components/navbar/Topbar";
 import Button from "../../../components/ui/Button";
 import ChangePasswordCard from "../../../components/auth/ChangePasswordCard";
 import { clearOwnerTenantId, useOwnerSubscription } from "../../../lib/ownerTenant";
-import { clearSession } from "../../../lib/auth";
+import { signOut } from "../../../lib/auth";
 import { getSessionAccount, updateAccountProfile, type TenantAccount } from "../../../lib/tenantAccounts";
 import { useOwnerProfile } from "../../../lib/ownerProfile";
-import { restoreStaff, store, useAppSelector } from "../../../lib/redux-store";
+import { saveMyProfile } from "../../../lib/myProfile";
 import { isEmail } from "../../../lib/validators";
 
 function ReadOnly({ label, value }: { label: string; value?: string }) {
@@ -27,7 +27,6 @@ export default function ManagerProfilePage() {
   const sub = useOwnerSubscription();
   const tenant = sub?.tenant;
   const { profile } = useOwnerProfile(tenant?.id);
-  const allStaff = useAppSelector((s) => s.staff);
 
   const [account, setAccount] = useState<TenantAccount | undefined>();
   const [form, setForm] = useState({ name: "", email: "" });
@@ -35,7 +34,6 @@ export default function ManagerProfilePage() {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    restoreStaff();
     const a = getSessionAccount();
     setAccount(a);
     if (a) setForm({ name: a.name, email: a.email ?? "" });
@@ -47,7 +45,7 @@ export default function ManagerProfilePage() {
     setSaved(false);
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!account) return;
     const next: typeof errors = {};
@@ -58,16 +56,19 @@ export default function ManagerProfilePage() {
 
     const name = form.name.trim();
     const email = form.email.trim() || undefined;
-    updateAccountProfile(account.mobile, { name, email });
-    // Keep the staff list (what the owner sees) in step.
-    const me = allStaff.find((m) => m.mobile === account.mobile && m.tenantId === account.tenantId);
-    if (me) store.dispatch({ type: "staff/updated", payload: { ...me, name, email } });
+    try {
+      await saveMyProfile({ name, email });
+    } catch (err) {
+      setErrors({ email: err instanceof Error ? err.message : "Could not save your details." });
+      return;
+    }
+    updateAccountProfile(account.mobile, { name, email }); // menu me naya naam dikhe
     setAccount({ ...account, name, email });
     setSaved(true);
   };
 
-  const logout = () => {
-    clearSession();
+  const logout = async () => {
+    await signOut();
     clearOwnerTenantId();
     router.replace("/login");
   };

@@ -1,29 +1,22 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Stars, StarInput } from "./StarRating";
-import { addReview, canReview, MAX_COMMENT, restoreReviews, reviewForOrder, useReviews } from "../../lib/reviews";
-import type { Order } from "../../lib/orders";
+import { canReview, MAX_COMMENT } from "../../lib/reviews";
+import { useCustomerOrders, type CustomerBooking } from "../../lib/customerOrders";
 
 /** Shown on a booking once the vehicle is delivered: the customer rates the service, once. */
-export default function ReviewCard({ order }: { order: Order }) {
-  const reviews = useReviews();
-  const [ready, setReady] = useState(false); // wait for saved reviews, so a reviewed booking never flashes the form
+export default function ReviewCard({ order }: { order: CustomerBooking }) {
+  const { review } = useCustomerOrders();
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    restoreReviews();
-    setReady(true);
-  }, []);
-
-  if (!ready) return null;
-
-  const mine = reviewForOrder(reviews, order.id);
+  const mine = order.review;
   if (mine) {
     return (
-      <section className="card space-y-3 p-6">
+      <section className="card space-y-3 p-5">
         <h2 className="font-black text-slate-900">Your review</h2>
         <Stars value={mine.rating} size={22} />
         {mine.comment && <p className="whitespace-pre-line text-sm text-slate-700">{mine.comment}</p>}
@@ -34,14 +27,21 @@ export default function ReviewCard({ order }: { order: Order }) {
 
   if (!canReview(order)) return null;
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const result = addReview(order, rating, comment);
-    if (!result.ok) setError(result.error);
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await review(order.id, rating, comment.trim());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your review.");
+      setSaving(false);
+    }
   };
 
   return (
-    <section className="card space-y-4 border-amber-200 p-6">
+    <section className="card space-y-4 border-amber-200 p-5">
       <div>
         <h2 className="font-black text-slate-900">How was your service?</h2>
         <p className="mt-1 text-sm text-slate-600">Your vehicle has been delivered. Rate your experience with this service centre.</p>
@@ -61,7 +61,7 @@ export default function ReviewCard({ order }: { order: Order }) {
             maxLength={MAX_COMMENT}
             onChange={(e) => setComment(e.target.value)}
             rows={3}
-            className="input w-full"
+            className="input w-full text-base"
             placeholder="Was the vehicle returned on time? How was the work and the staff?"
           />
           <span className="muted mt-1 block text-right text-xs">
@@ -73,8 +73,8 @@ export default function ReviewCard({ order }: { order: Order }) {
             {error}
           </p>
         )}
-        <button type="submit" disabled={rating === 0} className="btn btn-primary">
-          Submit review
+        <button type="submit" disabled={rating === 0 || saving} className="btn btn-primary min-h-12 w-full">
+          {saving ? "Saving…" : "Submit review"}
         </button>
       </form>
     </section>

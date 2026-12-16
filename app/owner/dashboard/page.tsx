@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import Link from "next/link";
 import Topbar from "../../../components/navbar/Topbar";
 import KpiCard from "../../../components/cards/KpiCard";
@@ -9,27 +8,19 @@ import RevenueChart from "../../../components/charts/RevenueChart";
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
 import ListingBanner from "../../../components/owner/ListingBanner";
 import {
-  forTenant,
   isClosed,
   money,
-  restoreOrders,
   statusLabel,
-  useOrders,
   vehicleName,
 } from "../../../lib/orders";
+import { useCentreOrders } from "../../../lib/centreOrders";
 import { Stars } from "../../../components/customer/StarRating";
-import { publicName, ratingStats, restoreReviews, reviewsForTenant, useReviews } from "../../../lib/reviews";
+import { publicName, useCentreReviews } from "../../../lib/reviews";
 
 export default function OwnerDashboard() {
   const sub = useOwnerSubscription();
-  const orders = forTenant(useOrders(), sub?.tenant.id);
-    const tenantReviews = reviewsForTenant(useReviews(), sub?.tenant.id);
-  const stats = ratingStats(tenantReviews);
-
-  useEffect(() => {
-    restoreOrders();
-    restoreReviews();
-  }, []);
+  const orders = useCentreOrders().orders;
+  const { reviews: tenantReviews, stats } = useCentreReviews();
 
   const revenue = orders.filter((o) => o.status === "completed").reduce((sum, o) => sum + o.amount, 0);
   const open = orders.filter((o) => !isClosed(o.status));
@@ -53,8 +44,8 @@ export default function OwnerDashboard() {
 
         <div className="grid gap-6 xl:grid-cols-[1.15fr_.85fr]">
           <section className="card p-6">
-            <SectionHeading title="Revenue trend" description="Monthly revenue in lakhs" />
-            <RevenueChart />
+            <SectionHeading title="Revenue trend" description="Last six months, completed orders" />
+            <RevenueChart orders={orders} />
           </section>
 
           <section className="card p-6">

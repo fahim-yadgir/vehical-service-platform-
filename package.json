@@ -21,12 +21,14 @@
     "@opennextjs/cloudflare": "^1.20.17",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.468.0",
+    "maplibre-gl": "^6.19.0",
     "next": "^16.4.6",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "react-leaflet": "^5.0.0",
     "recharts": "^2.15.0",
     "server-only": "^0.0.1",
+    "swr": "^2.5.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

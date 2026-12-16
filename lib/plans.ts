@@ -3,8 +3,10 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useState,
 } from "react";
+import useSWR from "swr";
 
 export type PlanDef = {
   name: string;
@@ -238,6 +240,7 @@ export function planExpiry(
 
 type OrderLike = {
   tenantId?: string;
+  source?: string;
   status: string;
   createdBy: {
     at: string;
@@ -351,6 +354,7 @@ export function orderLimitStatus(
   const used = orders.filter((order) => {
     if (
       order.tenantId !== tenantId ||
+      order.source === "centre" || // walk-in sales plan limit me nahi ginte
       order.status === "cancelled" ||
       order.status === "rejected"
     ) {
@@ -414,4 +418,40 @@ export function usePlanLimits() {
     loaded,
     save,
   };
+}
+
+// ---- plan catalog from the server (/api/plans) ----
+
+/** Ek plan, jaisa server deta hai. `orderLimit` 0 ka matlab unlimited. */
+export type CatalogPlan = {
+  id: string;
+  name: string;
+  tier: string | null;
+  months: number;
+  days: number;
+  price: number;
+  orderLimit: number;
+};
+
+async function fetchCatalog(url: string): Promise<{ plans: CatalogPlan[] }> {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Could not load plans (${res.status}).`);
+  return res.json();
+}
+
+/**
+ * Active plans, prices aur order limits server se. Owner, manager aur staff sab padh sakte hain.
+ * `limits` ka key tier hota hai (Silver...) ya plan ka naam (Free Trial), jo `orderLimitStatus` maangta hai.
+ */
+export function usePlanCatalog() {
+  const { data, error } = useSWR("/api/plans", fetchCatalog, { revalidateOnFocus: false });
+
+  const catalog = data?.plans;
+  const limits = useMemo<PlanLimits>(() => {
+    const map: PlanLimits = {};
+    for (const plan of catalog ?? []) map[plan.tier ?? plan.name] = plan.orderLimit;
+    return map;
+  }, [catalog]);
+
+  return { plans: catalog ?? [], limits, loaded: catalog !== undefined, error: error as Error | undefined };
 }

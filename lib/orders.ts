@@ -109,6 +109,7 @@ export type Order = {
   source?: "customer" | "centre";
 
   pickupOtp?: string;
+  review?: { rating: number; comment: string; createdAt: string };
   deliveryOtp?: string;
   otpAttempts?: number;
 

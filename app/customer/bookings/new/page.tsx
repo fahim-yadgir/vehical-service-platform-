@@ -25,30 +25,16 @@ import LocationPicker, {
 import { useVehicles } from "../../../../lib/customerVehicles";
 import { useLiveCenters } from "../../../../lib/liveCenters";
 
-import {
-  loadOwnerRates,
-  rateAppliesTo,
-  rateLabel,
-  type OwnerRates,
-} from "../../../../lib/ownerRates";
+import { rateAppliesTo, rateLabel } from "../../../../lib/ownerRates";
 
 import {
   DEFAULT_LOCATION,
   loadLocation,
 } from "../../../../lib/customerLocation";
 
-import { loadProfile } from "../../../../lib/customerProfile";
-
-import {
-  createOrder,
-  restoreOrders,
-  useOrders,
-  formatTimeSlot,
-} from "../../../../lib/orders";
-
-import { orderLimitBlock } from "../../../../lib/orderLimit";
-
-const today = () => new Date().toISOString().slice(0, 10);
+import { useCustomerOrders } from "../../../../lib/customerOrders";
+import { useCustomerProfile } from "../../../../lib/useCustomerProfile";
+import { formatTimeSlot } from "../../../../lib/orders";
 
 const HOURS = Array.from({ length: 12 }, (_, i) => String(i + 1));
 const MINUTES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
@@ -76,7 +62,9 @@ function NewBooking() {
   const { centers } = useLiveCenters();
   const { vehicles } = useVehicles();
 
-  const orders = useOrders();
+  const { create } = useCustomerOrders();
+  const { profile } = useCustomerProfile();
+  const [saving, setSaving] = useState(false);
 
   const [centerId, setCenterId] = useState(
     params.get("center") ?? "",
@@ -86,7 +74,7 @@ function NewBooking() {
 
   const [serviceKey, setServiceKey] = useState("");
 
-  const [date, setDate] = useState(today());
+  const [date, setDate] = useState(() => localNow().date);
 
   // pickup time: hour, then minute, then AM / PM
   const [hour, setHour] = useState("");
@@ -98,16 +86,16 @@ function NewBooking() {
   const [pickup, setPickup] =
     useState<PickedLocation | null>(null);
 
-  const [rates, setRates] =
-    useState<OwnerRates | null>(null);
-
   const [error, setError] = useState("");
 
   useEffect(() => {
-    restoreOrders();
-
     setPickup(loadLocation() ?? DEFAULT_LOCATION);
   }, []);
+
+  // Naye device par bhi profile wali location pehle se bhari rahe.
+  useEffect(() => {
+    if (profile?.location) setPickup(profile.location);
+  }, [profile]);
 
   const center = centers.find(
     (item) => item.id === centerId,
@@ -117,20 +105,14 @@ function NewBooking() {
     (item) => item.id === vehicleId,
   );
 
+  const rates = center?.rates;
+
   const kind =
     vehicle && /bike|scooter|motorcycle/i.test(vehicle.type)
       ? "Bike"
       : "Car";
 
-  const limitMessage = center
-    ? orderLimitBlock(center.id, orders, "customer")
-    : null;
-
   useEffect(() => {
-    setRates(
-      centerId ? loadOwnerRates(centerId) : null,
-    );
-
     setServiceKey("");
   }, [centerId, vehicleId]);
 
@@ -146,15 +128,12 @@ function NewBooking() {
     (item) => item.id === serviceKey,
   );
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (saving) return;
 
     if (!center) {
       return setError("Choose a service centre.");
-    }
-
-    if (limitMessage) {
-      return setError(limitMessage);
     }
 
     if (!vehicle) {
@@ -189,47 +168,23 @@ function NewBooking() {
       );
     }
 
-    const profile = loadProfile();
-
-    const id = createOrder({
-      tenantId: center.id,
-
-      customer: {
-        name: profile.fullName,
-        mobile: profile.mobile,
-      },
-
-      vehicle: {
-        type: vehicle.type,
-        brand: vehicle.brand,
-        model: vehicle.model,
-        registrationNo: vehicle.registration,
-        year: vehicle.year,
-      },
-
-      service: service.name,
-
-      date: new Date(date).toLocaleDateString(
-        "en-IN",
-        {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        },
-      ),
-
-      timeSlot,
-
-      amount: service.price,
-
-      notes: notes.trim() || undefined,
-
-      pickup,
-
-      source: "customer",
-    });
-
-    router.push(`/customer/bookings/${id}`);
+    setSaving(true);
+    setError("");
+    try {
+      const id = await create({
+        centreId: center.id,
+        vehicleId: vehicle.id,
+        rateId: service.id,
+        date,
+        time: timeSlot,
+        notes: notes.trim(),
+        pickup: { lat: pickup.lat, lng: pickup.lng, address: pickup.address },
+      });
+      router.push(`/customer/bookings/${id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create the booking.");
+      setSaving(false);
+    }
   };
 
   return (
@@ -239,7 +194,7 @@ function NewBooking() {
         subtitle="Choose a centre, your vehicle and where we should pick it up"
       />
 
-      <div className="container max-w-3xl space-y-5 md:!pl-6">
+      <div className="container max-w-3xl space-y-4 md:!pl-6 [&_.input]:min-h-12 [&_.input]:text-base">
 
         <Link
           href="/customer/bookings"
@@ -251,7 +206,7 @@ function NewBooking() {
         <form
           onSubmit={submit}
           noValidate
-          className="card space-y-6 p-6"
+          className="card space-y-6 p-4 sm:p-6"
         >
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -292,15 +247,6 @@ function NewBooking() {
               {centers.length === 0 && (
                 <span className="block text-xs text-slate-500">
                   No service centres are available yet.
-                </span>
-              )}
-
-              {limitMessage && (
-                <span
-                  role="alert"
-                  className="block text-xs font-semibold text-amber-700"
-                >
-                  {limitMessage}
                 </span>
               )}
             </label>
@@ -400,7 +346,7 @@ function NewBooking() {
 
               <input
                 type="date"
-                min={today()}
+                min={localNow().date}
                 className="input"
                 value={date}
                 onChange={(event) =>
@@ -520,9 +466,12 @@ function NewBooking() {
             </p>
           )}
 
-          <Button type="submit" disabled={!!limitMessage}>
-            Confirm booking
-          </Button>
+          {/* Mobile par button hamesha neeche dikhe. */}
+          <div className="sticky bottom-0 -mx-4 border-t border-slate-100 bg-white px-4 pt-3 pb-[calc(0.75rem+var(--sab))] sm:-mx-6 sm:px-6">
+            <Button type="submit" disabled={saving} className="min-h-12 w-full">
+              {saving ? "Booking…" : "Confirm booking"}
+            </Button>
+          </div>
 
         </form>
       </div>

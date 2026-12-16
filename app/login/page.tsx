@@ -3,26 +3,30 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Car, CheckCircle2, MapPin, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Car, CheckCircle2, MapPin, Sparkles } from "lucide-react";
 
 import Input from "../../components/ui/Input";
 import PasswordInput from "../../components/ui/PasswordInput";
 import Button from "../../components/ui/Button";
 
-import { roleLabels, roleRoutes, saveSession, type Role } from "../../lib/auth";
-import { clearAccountSession, findAccount, isCustomerBlocked, saveAccountSession, verifyPassword } from "../../lib/tenantAccounts";
-import { resolveManagerLogin, resolveOwnerTenantId, resolveStaffLogin, saveOwnerTenantId } from "../../lib/ownerTenant";
-import { isMobileOrEmail } from "../../lib/validators";
+import { roleRoutes, saveSession, type Role } from "../../lib/auth";
+import { saveServerAccount } from "../../lib/tenantAccounts";
+import { clearOwnerTenantId } from "../../lib/ownerTenant";
+import { isMobile } from "../../lib/validators";
 
-// Demo only: once the backend is connected the role will come from the API,
-// and this list (plus the role selector below) can be removed.
-const loginRoles: Role[] = ["customer", "manager", "owner", "staff"];
+// Do alag login: customers ka data alag database me hai, isliye API bhi alag.
+type Portal = "customer" | "centre";
 
-const roleButtonLabel: Partial<Record<Role, string>> = {
-  customer: "Customer",
-  manager: "Manager",
-  owner: "Owner",
-  staff: "Staff",
+const portals: { value: Portal; label: string; hint: string }[] = [
+  { value: "customer", label: "Customer", hint: "Book and track your vehicle service." },
+  { value: "centre", label: "Service centre", hint: "For owners, managers and staff." },
+];
+
+type LoginUser = {
+  name: string;
+  role: Role;
+  tenantId?: string | null;
+  email?: string | null;
 };
 
 const highlights = [
@@ -34,8 +38,8 @@ const highlights = [
 export default function Login() {
   const router = useRouter();
 
-  const [role, setRole] = useState<Role>("customer");
-  const [identifier, setIdentifier] = useState("");
+  const [portal, setPortal] = useState<Portal>("customer");
+  const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -43,79 +47,49 @@ export default function Login() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!isMobileOrEmail(identifier)) {
-      setError("Enter a valid 10-digit mobile number or email address.");
+    if (!isMobile(mobile)) {
+      setError("Enter a valid 10-digit mobile number.");
       return;
     }
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (!password) {
+      setError("Enter your password.");
       return;
     }
 
     setError("");
     setLoading(true);
 
-    // A centre owner/manager/staff created from the admin or My Staff pages has a saved login.
-    // Its temporary password is checked here; the "set a new password" popup then opens inside the workspace.
-    const account = findAccount(identifier);
-    if (account && !(await verifyPassword(account, password))) {
-      setLoading(false);
-      setError("Incorrect mobile number or password.");
-      return;
-    }
+    try {
+      const res = await fetch(portal === "customer" ? "/api/customer/auth/login" : "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(portal === "customer" ? { mobile, password } : { mobile, password, portal: "centre" }),
+      });
+      const data = (await res.json().catch(() => null)) as { user?: LoginUser; error?: string } | null;
 
-    // Customers must register first; there is no demo customer any more.
-    if (role === "customer" && !account) {
-      setLoading(false);
-      setError("No account found for this number. Please create an account first.");
-      return;
-    }
-
-    // Admin can block a customer from the Users page.
-    if (account?.role === "customer" && isCustomerBlocked(account.mobile)) {
-      setLoading(false);
-      setError("This account has been blocked. Please contact AutoServe support.");
-      return;
-    }
-
-    // The saved account decides the role; demo logins use the role picked on this page.
-    const signInRole: Role = account ? account.role : role;
-    let tenantId: string | null = account?.tenantId ?? null;
-
-    if (signInRole === "manager") {
-      // Blocks suspended and admin-blocked managers.
-      const result = resolveManagerLogin(identifier);
-      if (result.error) {
-        setLoading(false);
-        setError(result.error);
+      if (!res.ok || !data?.user) {
+        setError(data?.error ?? "Could not sign in. Please try again.");
         return;
       }
-      tenantId ??= result.tenantId ?? null;
-    }
 
-    if (signInRole === "staff") {
-      // Staff must have an account added by the owner or manager. Suspended or blocked staff are refused.
-      const result = resolveStaffLogin(identifier);
-      if (result.error) {
-        setLoading(false);
-        setError(result.error);
+      const user = data.user;
+      if (user.role === "admin") {
+        setError("Admins sign in from the admin login page.");
         return;
       }
-      tenantId ??= result.tenantId ?? null;
+
+      saveSession(user.role);
+      // Purane (localStorage wale) pages ke liye local record. Password isme nahi jaata.
+      saveServerAccount({ mobile, name: user.name, email: user.email, role: user.role, tenantId: user.tenantId ?? "" });
+      // Owner/manager/staff ke data wale pages jab tak API par nahi aate, wo demo tenant se chalte hain.
+      if (user.role !== "customer") clearOwnerTenantId();
+
+      router.push(roleRoutes[user.role]);
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setLoading(false);
     }
-
-    if (signInRole === "owner" && !tenantId) tenantId = resolveOwnerTenantId(identifier);
-
-    saveSession(signInRole);
-    // A demo login must not inherit the previous person's account, or their password popup would open.
-    if (account) saveAccountSession(account.mobile);
-    else clearAccountSession();
-    // Remember the tenant so its trial/plan can be shown and enforced.
-    if (tenantId) saveOwnerTenantId(tenantId);
-
-    setTimeout(() => {
-      router.push(roleRoutes[signInRole]);
-    }, 500);
   };
 
   return (
@@ -168,22 +142,48 @@ export default function Login() {
             </div>
 
             <h2 className="text-3xl font-black">Welcome back</h2>
-            <p className="muted mt-1">Sign in with your mobile number or email.</p>
+            <p className="muted mt-1">Sign in with your mobile number.</p>
 
             <form onSubmit={submit} className="mt-7 space-y-4" noValidate>
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Sign in as">
+                  {portals.map((p) => (
+                    <button
+                      key={p.value}
+                      type="button"
+                      onClick={() => {
+                        setPortal(p.value);
+                        setError("");
+                      }}
+                      aria-pressed={portal === p.value}
+                      className={`rounded-xl border px-2 py-2.5 text-sm font-bold transition ${
+                        portal === p.value
+                          ? "border-orange-300 bg-orange-50 text-orange-700"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-orange-200"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400">{portals.find((p) => p.value === portal)?.hint}</p>
+              </div>
+
               <Input
-                maxLength={32}
                 required
-                label="Mobile number or email"
-                placeholder="9876543210 or you@example.com"
+                label="Mobile number"
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="10-digit mobile number"
                 autoComplete="username"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
+                value={mobile}
+                onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
               />
 
               <div>
                 <PasswordInput
-                  maxLength={32}
+                  maxLength={200}
                   required
                   label="Password"
                   placeholder="••••••••"
@@ -201,29 +201,6 @@ export default function Login() {
                 </div>
               </div>
 
-              {/* DEMO ROLE SELECT */}
-              <div className="space-y-2">
-                <span className="text-sm font-bold text-slate-700">Sign in as (demo)</span>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {loginRoles.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setRole(r)}
-                      aria-pressed={role === r}
-                      className={`rounded-xl border px-2 py-2.5 text-xs font-bold transition ${
-                        role === r
-                          ? "border-orange-300 bg-orange-50 text-orange-700"
-                          : "border-slate-200 bg-white text-slate-600 hover:border-orange-200"
-                      }`}
-                    >
-                      {roleButtonLabel[r]}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-xs text-slate-400">Opens the {roleLabels[role]} workspace.</p>
-              </div>
-
               {error && (
                 <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">
                   {error}
@@ -236,17 +213,14 @@ export default function Login() {
               </Button>
             </form>
 
-            <div className="mt-5 flex items-center gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
-              <ShieldCheck size={16} className="shrink-0 text-emerald-500" />
-              <span>Demo authentication only. Backend auth will connect later.</span>
-            </div>
-
-            <p className="mt-6 text-center text-sm text-slate-500">
-              New here?{" "}
-              <Link className="font-bold text-orange-600 hover:text-orange-700" href="/register">
-                Create account
-              </Link>
-            </p>
+            {portal === "customer" && (
+              <p className="mt-6 text-center text-sm text-slate-500">
+                New here?{" "}
+                <Link className="font-bold text-orange-600 hover:text-orange-700" href="/register">
+                  Create account
+                </Link>
+              </p>
+            )}
           </div>
         </section>
       </div>

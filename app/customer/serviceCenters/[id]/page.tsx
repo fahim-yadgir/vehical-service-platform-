@@ -17,12 +17,7 @@ import Topbar from "@/components/navbar/Topbar";
 import Badge from "@/components/ui/Badge";
 import CenterCharges from "@/components/customer/CenterCharges";
 import { useLiveCenters } from "@/lib/liveCenters";
-import {
-  loadOwnerRates,
-  rateAppliesTo,
-  rateLabel,
-  type OwnerRates,
-} from "@/lib/ownerRates";
+import { rateAppliesTo, rateLabel } from "@/lib/ownerRates";
 import type { VehicleKind } from "@/lib/serviceCenterProfiles";
 import { distanceKm, formatKm } from "@/lib/geo";
 import {
@@ -30,14 +25,7 @@ import {
   loadLocation,
   type SavedLocation,
 } from "@/lib/customerLocation";
-import { restoreOrders, useOrders } from "@/lib/orders";
-import {
-  publicName,
-  ratingStats,
-  restoreReviews,
-  reviewsForTenant,
-  useReviews,
-} from "@/lib/reviews";
+import { publicName, ratingStats, usePublicReviews } from "@/lib/reviews";
 import { Stars } from "@/components/customer/StarRating";
 
 const ServiceCentersMap = dynamic(
@@ -74,23 +62,15 @@ export default function ServiceCenterProfile() {
   const { id } = useParams<{ id: string }>();
   const { centers, ready } = useLiveCenters();
   const center = centers.find((c) => c.id === id);
-  const orders = useOrders();
-  const reviews = useReviews();
+  const centerReviews = usePublicReviews(id);
 
   const [location, setLocation] = useState<SavedLocation>(DEFAULT_LOCATION);
   const [kind, setKind] = useState<VehicleKind>("Car");
-  const [rates, setRates] = useState<OwnerRates | null>(null);
 
   useEffect(() => {
-    restoreOrders();
-    restoreReviews();
     const saved = loadLocation();
     if (saved) setLocation(saved);
   }, []);
-
-  useEffect(() => {
-    setRates(center ? loadOwnerRates(center.id) : null);
-  }, [center?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!ready) {
     return <Topbar title="Service Center" subtitle="Loading…" />;
@@ -118,11 +98,9 @@ export default function ServiceCenterProfile() {
     );
   }
 
-  const centerReviews = reviewsForTenant(reviews, center.id);
+  const rates = center.rates;
   const stats = ratingStats(centerReviews);
-  const completed = orders.filter(
-    (o) => o.tenantId === center.id && o.status === "completed",
-  ).length;
+  const completed = center.completedOrders;
   const serviceRows = (rates?.services ?? [])
     .filter((r) => rateAppliesTo(r, kind))
     .map((r) => ({ name: r.name, note: r.note, price: rateLabel(r.price) }));
@@ -207,12 +185,18 @@ export default function ServiceCenterProfile() {
           </div>
 
           <div className="flex flex-wrap gap-3">
-            <Link
-              href={`/customer/bookings/new?center=${center.id}`}
-              className="btn btn-primary"
-            >
-              Book service
-            </Link>
+            {center.full ? (
+              <span className="btn btn-secondary cursor-not-allowed opacity-70" aria-disabled="true">
+                Currently full, please call the centre
+              </span>
+            ) : (
+              <Link
+                href={`/customer/bookings/new?center=${center.id}`}
+                className="btn btn-primary"
+              >
+                Book service
+              </Link>
+            )}
             <a href={tel} className="btn btn-secondary">
               <Phone size={16} /> Call {center.phone}
             </a>

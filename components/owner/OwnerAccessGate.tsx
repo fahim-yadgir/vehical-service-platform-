@@ -24,10 +24,10 @@ export default function OwnerAccessGate({ children }: { children: React.ReactNod
           <p className="muted mt-2 text-sm">
             {sub.suspended
               ? "Your service centre has been suspended. Please contact AutoServe support."
-              : "Choose a plan to keep using your dashboard, bookings and reports."}
+              : "Contact AutoServe support to renew your plan and keep using your dashboard, bookings and reports."}
           </p>
           <Link href="/owner/subscription" className="mt-6 inline-block rounded-xl bg-orange-500 px-5 py-2.5 text-sm font-bold text-white hover:bg-orange-600">
-            {sub.suspended ? "View account" : "Choose a plan"}
+            {sub.suspended ? "View account" : "View plan"}
           </Link>
         </div>
       </div>
@@ -43,7 +43,7 @@ export default function OwnerAccessGate({ children }: { children: React.ReactNod
           <Clock size={16} className="shrink-0" />
           <span>
             Free trial: {sub.daysLeft === 0 ? "ends today" : `${sub.daysLeft} day${sub.daysLeft === 1 ? "" : "s"} left`}.{" "}
-            <Link href="/owner/subscription" className="underline">Choose a plan</Link>
+            <Link href="/owner/subscription" className="underline">View plan</Link>
           </span>
         </div>
       )}
