@@ -76,6 +76,8 @@ export type Order = {
 
   vehicle: {
     type: string;
+    /** Bike, Auto, Car, Pickup, Truck or Bus. Missing on old local orders. */
+    category?: import("./vehicleCategories").VehicleCategory;
     brand: string;
     model: string;
     registrationNo: string;

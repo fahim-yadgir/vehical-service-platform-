@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { VEHICLE_CATEGORIES, type VehicleCategory } from "@/lib/vehicleCategories";
 import { getCentreDb } from "@/backend/db";
 import { countUsedOrders, rankScore, sortCentres } from "@/backend/utils/centreRanking";
 
@@ -39,7 +40,7 @@ type RateRow = {
   name: string;
   price: number;
   note: string | null;
-  vehicle: "Car" | "Bike" | "Both";
+  vehicle: VehicleCategory;
 };
 
 type TeamRow = { tenant_id: string; role: "manager" | "staff"; n: number };
@@ -131,6 +132,8 @@ export async function listCentres(): Promise<NextResponse> {
         rating: c.rating_avg ? Math.round(c.rating_avg * 10) / 10 : 0,
         managers: count("manager"),
         staff: count("staff"),
+        // Customer ke "vehicle type" filter ke liye: jin categories ke service rate maujood hain.
+        categories: VEHICLE_CATEGORIES.filter((cat) => own.some((r) => r.kind === "service" && r.vehicle === cat)),
         rates: { services: pick("service"), facilities: pick("facility") },
       };
     });

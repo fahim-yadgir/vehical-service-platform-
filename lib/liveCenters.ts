@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import useSWR from "swr";
 import type { OwnerRates } from "./ownerRates";
+import type { VehicleCategory } from "./vehicleCategories";
 import type { ServiceCenter } from "./serviceCenters";
 
 /**
@@ -14,6 +15,8 @@ export type LiveCenter = ServiceCenter & {
   managers: number;
   staff: number;
   completedOrders: number;
+  /** Vehicle categories this centre has service rates for. */
+  categories: VehicleCategory[];
   rates: OwnerRates;
   full: boolean;
   acceptingOrders: boolean;
@@ -33,6 +36,7 @@ type ApiCentre = {
   managers: number;
   staff: number;
   completedOrders: number;
+  categories: VehicleCategory[];
   full: boolean;
   rating: number;
   reviewCount: number;
@@ -65,6 +69,7 @@ function build(c: ApiCentre): LiveCenter {
     managers: c.managers,
     staff: c.staff,
     completedOrders: c.completedOrders,
+    categories: c.categories,
     rates: c.rates,
     full: c.full,
     acceptingOrders: !c.full,

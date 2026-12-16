@@ -4,6 +4,7 @@ import { getCustomerDb } from "@/backend/db";
 import { CUSTOMER_SESSION_COOKIE, requireCustomer } from "@/backend/utils/customerSession";
 import { hashPassword, verifyPassword } from "@/backend/utils/password";
 import { clear, guardAttempts } from "@/backend/utils/rateLimit";
+import { VEHICLE_CATEGORIES, type VehicleCategory } from "@/lib/vehicleCategories";
 import { hashToken } from "@/backend/utils/session";
 
 const MAX_VEHICLES = 20;
@@ -19,7 +20,8 @@ const serverError = (label: string, err: unknown) => {
 /* ---------- Vehicles ---------- */
 
 const vehicleSchema = z.object({
-  type: z.string().trim().min(1, "Enter the vehicle type.").max(30),
+  category: z.enum(VEHICLE_CATEGORIES, "Choose the vehicle category."),
+  type: z.string().trim().min(1, "Choose the vehicle type.").max(40),
   brand: z.string().trim().min(1, "Enter the brand.").max(30),
   model: z.string().trim().min(1, "Enter the model.").max(30),
   registration: z
@@ -33,6 +35,7 @@ const vehicleSchema = z.object({
 
 type VehicleRow = {
   id: string;
+  category: VehicleCategory;
   type: string;
   brand: string;
   model: string;
@@ -45,6 +48,7 @@ type VehicleRow = {
 
 const mapVehicle = (v: VehicleRow) => ({
   id: v.id,
+  category: v.category,
   type: v.type,
   brand: v.brand,
   model: v.model,
@@ -63,7 +67,7 @@ export async function listVehicles(request: NextRequest): Promise<NextResponse> 
 
     const { results } = await getCustomerDb()
       .prepare(
-        `SELECT id, type, brand, model, registration_no, year, chassis_no, engine_no, last_service
+        `SELECT id, category, type, brand, model, registration_no, year, chassis_no, engine_no, last_service
          FROM vehicles WHERE customer_id = ? ORDER BY created_at`
       )
       .bind(guard.customer.id)
@@ -95,11 +99,11 @@ export async function createVehicle(request: NextRequest): Promise<NextResponse>
     const result = await db
       .prepare(
         `INSERT OR IGNORE INTO vehicles
-           (id, customer_id, type, brand, model, registration_no, year, chassis_no, engine_no, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           (id, customer_id, category, type, brand, model, registration_no, year, chassis_no, engine_no, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
-        crypto.randomUUID(), guard.customer.id, v.type, v.brand, v.model, v.registration,
+        crypto.randomUUID(), guard.customer.id, v.category, v.type, v.brand, v.model, v.registration,
         v.year ?? null, v.chassisNo || null, v.engineNo || null, new Date().toISOString()
       )
       .run();

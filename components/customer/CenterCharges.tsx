@@ -1,5 +1,5 @@
 import { Truck, Wrench } from "lucide-react";
-import type { VehicleKind } from "../../lib/serviceCenterProfiles";
+import { CATEGORY_INFO, VEHICLE_CATEGORIES, type VehicleCategory } from "../../lib/vehicleCategories";
 
 export type ChargeRow = { name: string; note?: string; price: string };
 
@@ -11,9 +11,11 @@ type Props = {
   /** Shown instead of a list that has no rows. */
   servicesEmpty?: string;
   facilitiesEmpty?: string;
-  /** With both set, a Car / Bike switch is shown above the lists. */
-  kind?: VehicleKind;
-  onKindChange?: (kind: VehicleKind) => void;
+  /** With both set, a vehicle category switch is shown above the lists. */
+  kind?: VehicleCategory;
+  /** Categories to offer in the switch (default: all). */
+  kinds?: readonly VehicleCategory[];
+  onKindChange?: (kind: VehicleCategory) => void;
 };
 
 function List({ rows, empty }: { rows: ChargeRow[]; empty?: string }) {
@@ -31,14 +33,14 @@ function List({ rows, empty }: { rows: ChargeRow[]; empty?: string }) {
 }
 
 /** The service and facility rates exactly as a customer sees them. Used on the customer's service centre page and in the owner's My Rates preview. */
-export default function CenterCharges({ services, facilities, stacked = false, servicesEmpty, facilitiesEmpty, kind, onKindChange }: Props) {
+export default function CenterCharges({ services, facilities, stacked = false, servicesEmpty, facilitiesEmpty, kind, kinds = VEHICLE_CATEGORIES, onKindChange }: Props) {
   return (
     <>
       {kind && onKindChange && (
-        <div className="mb-5 inline-flex rounded-xl border bg-white p-1" role="group" aria-label="Vehicle type">
-          {(["Car", "Bike"] as const).map((k) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => onKindChange(k)} className={`rounded-lg px-4 py-2 text-sm font-bold ${kind === k ? "bg-slate-950 text-white" : "text-slate-600"}`}>
-              {k === "Car" ? "🚗 Car" : "🏍️ Bike"}
+        <div className="mb-5 flex max-w-full gap-1 overflow-x-auto rounded-xl border bg-white p-1" role="group" aria-label="Vehicle category">
+          {kinds.map((k) => (
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => onKindChange(k)} className={`shrink-0 rounded-lg px-4 py-2 text-sm font-bold ${kind === k ? "bg-slate-950 text-white" : "text-slate-600"}`}>
+              {CATEGORY_INFO[k].emoji} {CATEGORY_INFO[k].label}
             </button>
           ))}
         </div>

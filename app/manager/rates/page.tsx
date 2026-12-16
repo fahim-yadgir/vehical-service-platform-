@@ -2,7 +2,7 @@
 
 import Topbar from "../../../components/navbar/Topbar";
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
-import { rateLabel, useOwnerRates, type RateItem } from "../../../lib/ownerRates";
+import { rateLabel, useOwnerRates, vehicleLabel, type RateItem } from "../../../lib/ownerRates";
 
 function RateSection({ title, hint, list }: { title: string; hint: string; list: RateItem[] }) {
   return (
@@ -18,7 +18,7 @@ function RateSection({ title, hint, list }: { title: string; hint: string; list:
           {list.map((r) => (
             <li key={r.id} className="flex items-start justify-between gap-4 py-3">
               <div>
-                <p className="font-semibold text-slate-900">{r.name}</p>
+                <p className="font-semibold text-slate-900">{r.name} <span className="text-xs font-medium text-slate-500">· {vehicleLabel(r.vehicle)}</span></p>
                 {r.note && <p className="text-xs text-slate-500">{r.note}</p>}
               </div>
               <b>{rateLabel(r.price)}</b>

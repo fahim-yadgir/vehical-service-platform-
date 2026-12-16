@@ -1,37 +1,26 @@
 "use client";
 
 import useSWR from "swr";
-import type { VehicleKind } from "./serviceCenterProfiles";
+import { categoryName, isVehicleCategory, type VehicleCategory } from "./vehicleCategories";
 
-/** Which vehicles a rate is for. "Car" = 4 wheeler, "Bike" = 2 wheeler (same words as the customer page). */
-export type RateVehicle = VehicleKind | "Both";
+/** Which vehicle category a rate is for. A rate is always for ONE category; the same service gets one row per category. */
+export type RateVehicle = VehicleCategory;
 
-/** One rate the owner fixes, e.g. "Oil Change" for 799 on a 4 wheeler. A price of 0 means "Free". */
+/** One rate the owner fixes, e.g. "Oil Change" for 799 on a Car. A price of 0 means "Free". */
 export type RateItem = { id: string; name: string; price: number; note?: string; vehicle: RateVehicle };
 
-export const vehicleLabel: Record<RateVehicle, string> = {
-  Car: "4 Wheeler (Car)",
-  Bike: "2 Wheeler (Bike)",
-  Both: "2 & 4 Wheeler",
-};
-const vehicleShort: Record<RateVehicle, string> = { Car: "4W", Bike: "2W", Both: "" };
+export const vehicleLabel = (v: RateVehicle) => categoryName(v);
 
-/** Does this rate show when the customer picks this vehicle type? */
-export const rateAppliesTo = (r: Pick<RateItem, "vehicle">, kind: VehicleKind) =>
-  r.vehicle === "Both" || r.vehicle === kind;
-
-/** Two rates for the same work may not cover the same vehicle. */
-export const vehiclesOverlap = (a: RateVehicle, b: RateVehicle) =>
-  a === "Both" || b === "Both" || a === b;
-
-/** "Oil Change (4W)", or just "Oil Change" for a rate that covers both. Used where a rate becomes an order item. */
-export const rateDisplayName = (r: Pick<RateItem, "name" | "vehicle">) =>
-  r.vehicle === "Both" ? r.name : `${r.name} (${vehicleShort[r.vehicle]})`;
+/** Does this rate show when the customer picks this vehicle category? */
+export const rateAppliesTo = (r: Pick<RateItem, "vehicle">, kind: VehicleCategory) => r.vehicle === kind;
 
 export type OwnerRates = { services: RateItem[]; facilities: RateItem[] };
 export type RateGroup = keyof OwnerRates;
 
 export const emptyRates: OwnerRates = { services: [], facilities: [] };
+
+/** New rate: one name, and a price for each category the owner ticked. */
+export type NewRates = { name: string; note?: string; prices: { vehicle: RateVehicle; price: number }[] };
 
 /** Quick-add suggestions on the My Rates page. */
 export const facilitySuggestions = [
@@ -43,45 +32,23 @@ export const facilitySuggestions = [
   "Waiting lounge",
 ];
 
-const key = (tenantId: string) => `vehicle-service-platform.rates.${tenantId}`;
-
 const asItems = (value: unknown): RateItem[] =>
   Array.isArray(value)
     ? value.flatMap((v) => {
         const r = v as Partial<RateItem> | null;
-        const vehicle: RateVehicle = r?.vehicle === "Car" || r?.vehicle === "Bike" ? r.vehicle : "Both";
-        return r && typeof r.id === "string" && typeof r.name === "string" && typeof r.price === "number"
+        return r && typeof r.id === "string" && typeof r.name === "string" && typeof r.price === "number" && isVehicleCategory(r.vehicle)
           ? [
               {
                 id: r.id,
                 name: r.name,
                 price: r.price,
                 note: typeof r.note === "string" && r.note.length > 0 ? r.note : undefined,
-                vehicle,
+                vehicle: r.vehicle,
               },
             ]
           : [];
       })
     : [];
-
-/** Rates the owner of this tenant saved in localStorage, or null when none were saved yet. Sirf lib/liveCenters.ts isse padhta hai. */
-export function loadOwnerRates(tenantId: string): OwnerRates | null {
-  try {
-    const raw: unknown = JSON.parse(window.localStorage.getItem(key(tenantId)) ?? "null");
-    if (!raw || typeof raw !== "object") return null;
-    const r = raw as Record<string, unknown>;
-    return { services: asItems(r.services), facilities: asItems(r.facilities) };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Demo link between the customer list (mock centres sc1, sc2 ...) and tenants (TEN001, TEN002 ...)
- * until the backend returns the tenant id with each centre.
- */
-export const tenantIdForCenter = (centerId: string) => `TEN${centerId.replace(/\D/g, "").padStart(3, "0")}`;
-export const centerIdForTenant = (tenantId: string) => `sc${Number(tenantId.replace(/\D/g, "")) || 0}`;
 
 export const rateLabel = (price: number) => (price === 0 ? "Free" : `₹${price.toLocaleString("en-IN")}`);
 
@@ -106,12 +73,11 @@ async function call(url: string, init?: RequestInit): Promise<Response> {
   }
 }
 
-/** Server ke jawab se message: 401 par session, 400 par pehle field ka error, warna server ka `error`. */
+/** Server ke jawab se message: 401 par session, warna server ka `error`. */
 async function failure(res: Response, fallback: string): Promise<Error> {
   if (res.status === 401) return new Error(SESSION_MESSAGE);
   const body = (await res.json().catch(() => null)) as ApiBody | null;
-  const fieldError = Object.values(body?.details?.fieldErrors ?? {}).find((v) => v?.length)?.[0];
-  return new Error(fieldError ?? body?.error ?? fallback);
+  return new Error(body?.error ?? fallback);
 }
 
 async function fetchRates(url: string): Promise<OwnerRates> {
@@ -130,25 +96,32 @@ export function useOwnerRates(_tenantId?: string) {
     revalidateOnFocus: false,
   });
 
-  const saveRate = async (group: RateGroup, rate: RateItem): Promise<RateItem> => {
-    const exists = (data?.[group] ?? []).some((r) => r.id === rate.id);
-    const note = rate.note?.trim();
-
-    const fields = {
-      name: rate.name.trim(),
-      price: rate.price,
-      ...(note ? { note } : {}),
-      vehicle: rate.vehicle,
-    };
-    // Naye rate me `kind` bhi jaata hai, edit me nahi. Server id khud banata hai.
-    const payload = exists ? fields : { kind: group === "services" ? "service" : "facility", ...fields };
-
-    const res = await call(exists ? `${RATES_API}/${encodeURIComponent(rate.id)}` : RATES_API, {
-      method: exists ? "PATCH" : "POST",
+  /** Add one service with a price per category. */
+  const addRates = async (group: RateGroup, input: NewRates): Promise<void> => {
+    const note = input.note?.trim();
+    const res = await call(RATES_API, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        kind: group === "services" ? "service" : "facility",
+        name: input.name.trim(),
+        ...(note ? { note } : {}),
+        prices: input.prices,
+      }),
     });
-    if (!res.ok) throw await failure(res, exists ? "Failed to update rate." : "Failed to add rate.");
+    if (!res.ok) throw await failure(res, "Failed to add rate.");
+    await mutate();
+  };
+
+  /** Change one saved rate (one name + one category). */
+  const saveRate = async (rate: RateItem): Promise<RateItem> => {
+    const note = rate.note?.trim();
+    const res = await call(`${RATES_API}/${encodeURIComponent(rate.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: rate.name.trim(), price: rate.price, ...(note ? { note } : {}), vehicle: rate.vehicle }),
+    });
+    if (!res.ok) throw await failure(res, "Failed to update rate.");
 
     const body = (await res.json().catch(() => null)) as ApiBody | null;
     await mutate();
@@ -166,6 +139,7 @@ export function useOwnerRates(_tenantId?: string) {
     // Sirf tab true jab data aa chuka ho. Load fail ho to false rehta hai aur `error` me wajah hoti hai.
     loaded: data !== undefined,
     error: error instanceof Error ? error.message : null,
+    addRates,
     saveRate,
     removeRate,
     mutate,

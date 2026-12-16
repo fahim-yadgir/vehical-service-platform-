@@ -7,7 +7,9 @@ import SectionHeading from "../../../components/ui/SectionHeading";
 import { useVehicles } from "../../../lib/customerVehicles";
 import { useCustomerOrders } from "../../../lib/customerOrders";
 import { ordersForVehicle } from "../../../lib/customerVehicles";
-import { Car, Bike, Truck, Plus, History, X, Store } from "lucide-react";
+import { Plus, History, X, Store } from "lucide-react";
+import VehicleTypeFields from "../../../components/vehicle/VehicleTypeFields";
+import { CATEGORY_INFO, OTHER_SUBTYPE, type VehicleCategory } from "../../../lib/vehicleCategories";
 import Link from "next/link";
 import { useBackHandler } from "@/lib/native/backStack";
 
@@ -22,9 +24,13 @@ export default function VehiclesPage() {
   // Back button handler for mobile native apps (closes modal on back press if open)
   useBackHandler(isModalOpen, () => setIsModalOpen(false));
 
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    brand: string; model: string; category: VehicleCategory | ""; type: string;
+    registration: string; chassisNo: string; engineNo: string; year: string;
+  }>({
     brand: "",
     model: "",
+    category: "",
     type: "",
     registration: "",
     chassisNo: "",
@@ -32,28 +38,9 @@ export default function VehiclesPage() {
     year: "",
   });
 
-  const getVehicleIcon = (type: string) => {
-    const t = type?.toLowerCase() || "";
-
-    if (
-      t.includes("bike") ||
-      t.includes("scooter") ||
-      t.includes("motorcycle")
-    ) {
-      return <Bike size={27} />;
-    }
-
-    if (
-      t.includes("truck") ||
-      t.includes("lorry") ||
-      t.includes("tempo") ||
-      t.includes("pickup")
-    ) {
-      return <Truck size={27} />;
-    }
-
-    return <Car size={27} />;
-  };
+  const getVehicleIcon = (category: VehicleCategory) => (
+    <span className="text-3xl" aria-hidden="true">{CATEGORY_INFO[category].emoji}</span>
+  );
 
   // Get the latest completed service date for a vehicle
   const getLastServiceDate = (vehicle: (typeof items)[number]) => {
@@ -82,15 +69,21 @@ export default function VehiclesPage() {
     e.preventDefault();
     if (saving) return;
 
+    if (!formData.category || !formData.type || formData.type === OTHER_SUBTYPE) {
+      setFormError("Choose the vehicle category and its type.");
+      return;
+    }
+
     setSaving(true);
     setFormError("");
     try {
       await addVehicle({
         ...formData,
+        category: formData.category,
         year: formData.year ? Number(formData.year) : null,
       });
       setIsModalOpen(false);
-      setFormData({ brand: "", model: "", type: "", registration: "", chassisNo: "", engineNo: "", year: "" });
+      setFormData({ brand: "", model: "", category: "", type: "", registration: "", chassisNo: "", engineNo: "", year: "" });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Could not save the vehicle.");
     } finally {
@@ -127,11 +120,11 @@ export default function VehiclesPage() {
             >
               <div className="flex items-start justify-between">
                 <div className="grid size-14 place-items-center rounded-2xl bg-slate-950 text-orange-400">
-                  {getVehicleIcon(v.type)}
+                  {getVehicleIcon(v.category)}
                 </div>
 
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
-                  {v.type}
+                  {CATEGORY_INFO[v.category].label} · {v.type}
                 </span>
               </div>
 
@@ -255,26 +248,11 @@ export default function VehiclesPage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Vehicle Type <span className="text-red-500">*</span>
-                  </label>
-
-                  <input
-                    maxLength={30}
-                    type="text"
-                    required
-                    placeholder="Type your vehicle type (e.g. Car, Bike, Rickshaw, Truck)"
-                    value={formData.type}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        type: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-xl border border-slate-200 p-2.5 text-sm focus:border-orange-500 focus:outline-none"
-                  />
-                </div>
+                <VehicleTypeFields
+                  category={formData.category}
+                  subType={formData.type}
+                  onChange={({ category, subType }) => setFormData({ ...formData, category, type: subType })}
+                />
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">

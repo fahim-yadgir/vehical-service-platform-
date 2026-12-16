@@ -18,7 +18,7 @@ import Badge from "@/components/ui/Badge";
 import CenterCharges from "@/components/customer/CenterCharges";
 import { useLiveCenters } from "@/lib/liveCenters";
 import { rateAppliesTo, rateLabel } from "@/lib/ownerRates";
-import type { VehicleKind } from "@/lib/serviceCenterProfiles";
+import { CATEGORY_INFO, type VehicleCategory } from "@/lib/vehicleCategories";
 import { distanceKm, formatKm } from "@/lib/geo";
 import {
   DEFAULT_LOCATION,
@@ -65,7 +65,7 @@ export default function ServiceCenterProfile() {
   const centerReviews = usePublicReviews(id);
 
   const [location, setLocation] = useState<SavedLocation>(DEFAULT_LOCATION);
-  const [kind, setKind] = useState<VehicleKind>("Car");
+  const [pickedKind, setPickedKind] = useState<VehicleCategory | null>(null);
 
   useEffect(() => {
     const saved = loadLocation();
@@ -99,6 +99,9 @@ export default function ServiceCenterProfile() {
   }
 
   const rates = center.rates;
+  // Customer jo category dekh raha hai; shuru me centre ki pehli category.
+  const kinds = center.categories.length ? center.categories : (["Car"] as VehicleCategory[]);
+  const kind = pickedKind && kinds.includes(pickedKind) ? pickedKind : kinds[0];
   const stats = ratingStats(centerReviews);
   const completed = center.completedOrders;
   const serviceRows = (rates?.services ?? [])
@@ -231,9 +234,10 @@ export default function ServiceCenterProfile() {
               services={serviceRows}
               facilities={facilityRows}
               kind={kind}
-              onKindChange={setKind}
-              servicesEmpty={`No ${kind === "Car" ? "car" : "bike"} service rates added yet. Please call the centre.`}
-              facilitiesEmpty={`No ${kind === "Car" ? "car" : "bike"} facility rates added yet.`}
+              kinds={kinds}
+              onKindChange={setPickedKind}
+              servicesEmpty={`No ${CATEGORY_INFO[kind].label.toLowerCase()} service rates added yet. Please call the centre.`}
+              facilitiesEmpty={`No ${CATEGORY_INFO[kind].label.toLowerCase()} facility rates added yet.`}
             />
           ) : (
             <p className="rounded-2xl border border-dashed border-slate-200 px-4 py-6 text-sm text-slate-500">

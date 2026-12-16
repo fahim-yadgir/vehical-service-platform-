@@ -35,6 +35,7 @@ import {
 import { useCustomerOrders } from "../../../../lib/customerOrders";
 import { useCustomerProfile } from "../../../../lib/useCustomerProfile";
 import { formatTimeSlot } from "../../../../lib/orders";
+import { CATEGORY_INFO } from "../../../../lib/vehicleCategories";
 
 const HOURS = Array.from({ length: 12 }, (_, i) => String(i + 1));
 const MINUTES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
@@ -107,10 +108,7 @@ function NewBooking() {
 
   const rates = center?.rates;
 
-  const kind =
-    vehicle && /bike|scooter|motorcycle/i.test(vehicle.type)
-      ? "Bike"
-      : "Car";
+  const kind = vehicle?.category ?? "Car";
 
   useEffect(() => {
     setServiceKey("");
@@ -234,7 +232,7 @@ function NewBooking() {
                   <option
                     key={center.id}
                     value={center.id}
-                    disabled={!center.acceptingOrders}
+                    disabled={!center.acceptingOrders || (!!vehicle && !center.categories.includes(vehicle.category))}
                   >
                     {center.name} · {center.area}
                     {center.acceptingOrders
@@ -331,7 +329,7 @@ function NewBooking() {
                 services.length === 0 && (
                   <span className="block text-xs text-amber-700">
                     This centre has no{" "}
-                    {kind === "Car" ? "car" : "bike"}{" "}
+                    {CATEGORY_INFO[kind].label.toLowerCase()}{" "}
                     service rates yet. Please call the centre.
                   </span>
                 )}
