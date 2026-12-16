@@ -7,7 +7,6 @@ import Topbar from "../../../../components/navbar/Topbar";
 import OrderForm, { type OrderFormData } from "../../../../components/manager/OrderForm";
 import { useOwnerSubscription } from "../../../../lib/ownerTenant";
 import { useOwnerRates } from "../../../../lib/ownerRates";
-import { useStaff } from "../../../../lib/staff";
 import { useCentreOrders } from "../../../../lib/centreOrders";
 
 export default function OwnerNewOrderPage() {
@@ -15,12 +14,10 @@ export default function OwnerNewOrderPage() {
   const sub = useOwnerSubscription();
   const tenantId = sub?.tenant.id;
   const { rates } = useOwnerRates(tenantId);
-  const allStaff = useStaff().staff ?? [];
   const { createOrder } = useCentreOrders();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const staff = allStaff.filter((m) => m.role === "staff" && m.status === "Active");
 
   const submit = async (d: OrderFormData) => {
     if (saving) return;
@@ -28,16 +25,16 @@ export default function OwnerNewOrderPage() {
     setError("");
     try {
       const id = await createOrder(d);
-      router.push(`/owner/allorders/${id}`);
+      router.push(`/owner/allorders/${id}/bill`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the order.");
+      setError(err instanceof Error ? err.message : "Could not save the sale.");
       setSaving(false);
     }
   };
 
   return (
     <>
-      <Topbar title="Add order" subtitle="Create a walk-in or phone order for your service centre" />
+      <Topbar title="Walk-in sale" subtitle="Record a walk-in sale, then make its bill" />
       <div className="container max-w-3xl space-y-5">
         <Link href="/owner/allorders" className="btn btn-secondary">
           ← Back to orders
@@ -47,7 +44,7 @@ export default function OwnerNewOrderPage() {
             {error}
           </p>
         )}
-        <OrderForm services={rates?.services ?? []} staff={staff} onSubmit={submit} />
+        <OrderForm services={rates?.services ?? []} saving={saving} onSubmit={submit} />
       </div>
     </>
   );

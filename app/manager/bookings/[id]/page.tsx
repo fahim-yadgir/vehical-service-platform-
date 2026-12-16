@@ -55,9 +55,16 @@ export default function ManagerOrderDetails() {
     <>
       <Topbar title={`Order ${order.id}`} subtitle={`${vehicleName(order)} · ${order.service}`} />
       <div className="container space-y-5">
-        <Link href="/manager/bookings" className="btn btn-secondary">
+        <div className="flex flex-wrap gap-2">
+          <Link href="/manager/bookings" className="btn btn-secondary">
           ← Back to orders
         </Link>
+          {["ready_for_delivery", "delivery_otp_verified", "completed"].includes(order.status) && (
+            <Link href={`/manager/bookings/${order.id}/bill`} className="btn btn-primary">
+              Bill
+            </Link>
+          )}
+        </div>
 
         <OrderDetails
           order={order}

@@ -70,12 +70,11 @@ function ServiceCentersList() {
     );
 
     if (!useNearby) {
-      return byService
-        .map((c) => ({
-          ...c,
-          distance: undefined as number | undefined,
-        }))
-        .sort((a, z) => a.name.localeCompare(z.name));
+      // Server ka order: plan limit + rating, full centres sabse neeche.
+      return byService.map((c) => ({
+        ...c,
+        distance: undefined as number | undefined,
+      }));
     }
 
     const list = byService
@@ -89,10 +88,11 @@ function ServiceCentersList() {
       );
 
     return list.sort((a, z) =>
-      filters.sort === "rating"
+      Number(a.full) - Number(z.full) || // full centres hamesha neeche
+      (filters.sort === "rating"
         ? z.rating - a.rating ||
           (a.distance ?? 0) - (z.distance ?? 0)
-        : (a.distance ?? 0) - (z.distance ?? 0)
+        : (a.distance ?? 0) - (z.distance ?? 0))
     );
   }, [centers, location, filters, useNearby]);
 

@@ -240,6 +240,7 @@ export function planExpiry(
 
 type OrderLike = {
   tenantId?: string;
+  source?: string;
   status: string;
   createdBy: {
     at: string;
@@ -353,6 +354,7 @@ export function orderLimitStatus(
   const used = orders.filter((order) => {
     if (
       order.tenantId !== tenantId ||
+      order.source === "centre" || // walk-in sales plan limit me nahi ginte
       order.status === "cancelled" ||
       order.status === "rejected"
     ) {

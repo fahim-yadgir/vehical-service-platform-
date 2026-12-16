@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getCustomerDb } from "@/backend/db";
 import { requireRole } from "@/backend/utils/authGuard";
+import { hashPassword } from "@/backend/utils/password";
+import { generateTempPassword } from "@/lib/tempPassword";
 
 /* ------------------------------------------------------------------ */
 /* Schemas                                                             */
@@ -349,5 +351,39 @@ export async function deleteCustomer(request: NextRequest, id: string): Promise<
     return json({ ok: true });
   } catch (err) {
     return serverError("deleteCustomer failed", err);
+  }
+}
+
+/* POST /api/admin/customer/[id]/reset-password
+   Jinke account par email nahi hai unke liye: admin naya temporary password banata hai aur phone par batata hai. */
+export async function resetCustomerPassword(request: NextRequest, id: string): Promise<NextResponse> {
+  try {
+    const guard = await requireRole(request, ["admin"]);
+    if (!guard.ok) return guard.response;
+
+    const parsedId = idSchema.safeParse(id);
+    if (!parsedId.success) return json({ error: "Invalid customer id" }, 400);
+
+    const db = getCustomerDb();
+    const customer = await db
+      .prepare("SELECT id, mobile FROM customers WHERE id = ? AND deleted_at IS NULL")
+      .bind(parsedId.data)
+      .first<{ id: string; mobile: string }>();
+    if (!customer) return json({ error: "Customer not found" }, 404);
+
+    const temporaryPassword = generateTempPassword(10);
+    const now = new Date().toISOString();
+
+    // Naya password, purane sab sessions band, aur login ki rukavat hata do.
+    await db.batch([
+      db.prepare("UPDATE customers SET password_hash = ?, updated_at = ? WHERE id = ?").bind(await hashPassword(temporaryPassword), now, customer.id),
+      db.prepare("UPDATE sessions SET revoked_at = ? WHERE customer_id = ? AND revoked_at IS NULL").bind(now, customer.id),
+      db.prepare("DELETE FROM rate_limits WHERE key = ?").bind(`login:s:${customer.mobile}`),
+    ]);
+
+    return json({ mobile: customer.mobile, temporaryPassword });
+  } catch (err) {
+    console.error("resetCustomerPassword failed", err);
+    return json({ error: "Something went wrong. Please try again." }, 500);
   }
 }

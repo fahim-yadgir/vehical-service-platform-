@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCentreDb } from "@/backend/db";
+import { countUsedOrders, rankScore, sortCentres } from "@/backend/utils/centreRanking";
 
 // Customer ko sirf wahi centre dikhta hai jo active ho, plan chalu ho, aur address + map pin save ho.
 export const LISTED = `
@@ -22,6 +23,10 @@ type CentreRow = {
   pincode: string;
   lat: number;
   lng: number;
+  subscription_expires_at: string;
+  plan_months: number | null;
+  plan_days: number | null;
+  plan_limit: number | null;
   completed_orders: number;
   rating_count: number;
   rating_avg: number | null;
@@ -52,7 +57,10 @@ export async function listCentres(): Promise<NextResponse> {
     const [centres, rates, team] = await db.batch([
       db
         .prepare(
-          `SELECT t.id, t.name, t.mobile, t.created_at, p.address, p.city, p.state, p.pincode, p.lat, p.lng,
+          `SELECT t.id, t.name, t.mobile, t.created_at, p.address, p.city, p.state, p.pincode, p.lat, p.lng, t.subscription_expires_at,
+             (SELECT months FROM plans WHERE id = t.current_plan_id) AS plan_months,
+             (SELECT days FROM plans WHERE id = t.current_plan_id) AS plan_days,
+             (SELECT order_limit FROM plans WHERE id = t.current_plan_id) AS plan_limit,
              (SELECT COUNT(*) FROM orders o WHERE o.tenant_id = t.id AND o.status = 'completed') AS completed_orders,
              (SELECT COUNT(*) FROM reviews r WHERE r.tenant_id = t.id) AS rating_count,
              (SELECT AVG(r.rating) FROM reviews r WHERE r.tenant_id = t.id) AS rating_avg
@@ -78,7 +86,22 @@ export async function listCentres(): Promise<NextResponse> {
     const rateRows = rates.results as RateRow[];
     const teamRows = team.results as TeamRow[];
 
-    const list = (centres.results as CentreRow[]).map((c) => {
+    const rows = centres.results as CentreRow[];
+
+    // Is mahine kitni customer bookings aa chuki hain, aur limit poori hui ya nahi.
+    const used = await countUsedOrders(
+      db,
+      rows.map((c) => ({
+        id: c.id,
+        limit: c.plan_limit ?? 0,
+        months: c.plan_months ?? 0,
+        days: c.plan_days ?? 0,
+        expiresAt: c.subscription_expires_at,
+      }))
+    );
+    const maxLimit = Math.max(1, ...rows.map((c) => c.plan_limit ?? 0));
+
+    const list = rows.map((c) => {
       const own = rateRows.filter((r) => r.tenant_id === c.id);
       const pick = (kind: RateRow["kind"]) =>
         own
@@ -86,7 +109,13 @@ export async function listCentres(): Promise<NextResponse> {
           .map((r) => ({ id: r.id, name: r.name, price: r.price, note: r.note ?? undefined, vehicle: r.vehicle }));
       const count = (role: TeamRow["role"]) => teamRows.find((m) => m.tenant_id === c.id && m.role === role)?.n ?? 0;
 
+      const limit = c.plan_limit ?? 0;
+      const full = limit > 0 && (used.get(c.id) ?? 0) >= limit;
+      const score = rankScore({ limit, maxLimit, average: c.rating_avg ?? 0, count: c.rating_count });
+
       return {
+        full,
+        score,
         id: c.id,
         name: c.name,
         mobile: c.mobile ?? "",
@@ -106,7 +135,10 @@ export async function listCentres(): Promise<NextResponse> {
       };
     });
 
-    return NextResponse.json({ centres: list }, { headers: { "Cache-Control": "no-store" } });
+    // Score ke hisaab se sorted; score customer ko nahi bhejte.
+    const ordered = sortCentres(list).map(({ score: _score, ...centre }) => centre);
+
+    return NextResponse.json({ centres: ordered }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     console.error("listCentres failed", err);
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });

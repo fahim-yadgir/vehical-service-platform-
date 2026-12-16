@@ -18,7 +18,7 @@ import {
 
 const detailFetcher = (url: string) => requestJson<CustomerDetailResponse>(url);
 
-type Busy = "save" | "block" | "delete" | null;
+type Busy = "save" | "block" | "delete" | "reset" | null;
 
 export default function CustomerPage() {
   const router = useRouter();
@@ -37,6 +37,7 @@ export default function CustomerPage() {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<Busy>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [tempPassword, setTempPassword] = useState("");
 
   async function update(body: Record<string, unknown>) {
     const res = await requestJson<CustomerDetailResponse>(customerUrl, {
@@ -61,6 +62,21 @@ export default function CustomerPage() {
       setNotice({ tone: "ok", text: "Details saved." });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the details.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function resetPassword() {
+    if (!customer || busy) return;
+    if (!window.confirm(`Reset ${customer.name}'s password? They will be signed out everywhere.`)) return;
+    setBusy("reset");
+    setTempPassword("");
+    try {
+      const res = await requestJson<{ temporaryPassword: string }>(`${customerUrl}/reset-password`, { method: "POST" });
+      setTempPassword(res.temporaryPassword);
+    } catch (err) {
+      setNotice({ tone: "warn", text: err instanceof Error ? err.message : "Could not reset the password." });
     } finally {
       setBusy(null);
     }
@@ -206,6 +222,28 @@ export default function CustomerPage() {
         <section className="rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="manage-heading">
           <h2 id="manage-heading" className="text-lg font-bold text-slate-900">Manage</h2>
           <div className="mt-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-slate-900">Reset password</p>
+                <p className="muted mt-1 text-xs">
+                  For customers who have no email on their account. Tell them the new password on the phone; they can change it from their profile.
+                </p>
+                {tempPassword && (
+                  <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800">
+                    New password for {customer.mobile}: <span className="select-all font-mono text-base">{tempPassword}</span>
+                    <span className="mt-1 block text-xs font-semibold">Shown only once.</span>
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={resetPassword}
+                disabled={busy !== null}
+                className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {busy === "reset" ? "Resetting…" : "Reset password"}
+              </button>
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-bold text-slate-900">{customer.blocked ? "Unblock customer" : "Block customer"}</p>

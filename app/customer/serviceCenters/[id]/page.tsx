@@ -185,12 +185,18 @@ export default function ServiceCenterProfile() {
           </div>
 
           <div className="flex flex-wrap gap-3">
-            <Link
-              href={`/customer/bookings/new?center=${center.id}`}
-              className="btn btn-primary"
-            >
-              Book service
-            </Link>
+            {center.full ? (
+              <span className="btn btn-secondary cursor-not-allowed opacity-70" aria-disabled="true">
+                Currently full, please call the centre
+              </span>
+            ) : (
+              <Link
+                href={`/customer/bookings/new?center=${center.id}`}
+                className="btn btn-primary"
+              >
+                Book service
+              </Link>
+            )}
             <a href={tel} className="btn btn-secondary">
               <Phone size={16} /> Call {center.phone}
             </a>

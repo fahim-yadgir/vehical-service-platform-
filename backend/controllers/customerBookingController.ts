@@ -251,7 +251,7 @@ export async function createBooking(request: NextRequest): Promise<NextResponse>
              ?, ?, ?, ?, ?, 'customer', ?, ?
            WHERE ? = 0 OR (
              SELECT COUNT(*) FROM orders
-             WHERE tenant_id = ? AND status NOT IN ('cancelled', 'rejected') AND created_at >= ? AND created_at < ?
+             WHERE tenant_id = ? AND source = 'customer' AND status NOT IN ('cancelled', 'rejected') AND created_at >= ? AND created_at < ?
            ) < ?`
         )
         .bind(

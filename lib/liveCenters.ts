@@ -7,7 +7,7 @@ import type { ServiceCenter } from "./serviceCenters";
 
 /**
  * A service centre as the customer sees it, from the server (`/api/centres`).
- * `acceptingOrders` is always true for now: the order limit check comes with the orders API.
+ * The list arrives already ranked by the server (plan limit + rating); centres whose monthly order limit is used up come last, with `full` set.
  */
 export type LiveCenter = ServiceCenter & {
   since: number;
@@ -15,6 +15,7 @@ export type LiveCenter = ServiceCenter & {
   staff: number;
   completedOrders: number;
   rates: OwnerRates;
+  full: boolean;
   acceptingOrders: boolean;
 };
 
@@ -32,6 +33,7 @@ type ApiCentre = {
   managers: number;
   staff: number;
   completedOrders: number;
+  full: boolean;
   rating: number;
   reviewCount: number;
   rates: OwnerRates;
@@ -64,7 +66,8 @@ function build(c: ApiCentre): LiveCenter {
     staff: c.staff,
     completedOrders: c.completedOrders,
     rates: c.rates,
-    acceptingOrders: true,
+    full: c.full,
+    acceptingOrders: !c.full,
   };
 }
 

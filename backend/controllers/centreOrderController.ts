@@ -3,7 +3,6 @@ import { z } from "zod";
 import { getCentreDb } from "@/backend/db";
 import { requireRole } from "@/backend/utils/authGuard";
 import { loadProofs } from "@/backend/utils/proofs";
-import { orderWindow } from "@/backend/utils/orderLimit";
 import type { SessionUser } from "@/backend/utils/session";
 
 // Status ka kram. OTP wale status (driver_assigned, *_otp_verified) yahan se set nahi hote.
@@ -155,10 +154,6 @@ const createSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   amount: z.number().int().min(0).max(10_000_000),
   notes: z.string().trim().max(500).optional(),
-  assignedStaffId: z.string().max(64).optional(),
-  pickup: z
-    .object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), address: z.string().max(300) })
-    .optional(),
 });
 
 const findStaff = (tenantId: string, id: string) =>
@@ -169,65 +164,42 @@ const findStaff = (tenantId: string, id: string) =>
     .bind(id, tenantId)
     .first<{ id: string; name: string }>();
 
-/* POST /api/centre/orders  (walk-in ya phone order) */
+/**
+ * POST /api/centre/orders  (walk-in sale)
+ * Sirf sale ka record: seedha completed, na staff, na OTP, na photos. Plan ki order limit me nahi ginti.
+ */
 export async function createCentreOrder(request: NextRequest): Promise<NextResponse> {
   try {
     const guard = await centreGuard(request);
     if ("response" in guard) return guard.response!;
     if (guard.locked) return json({ error: "Your plan has ended or the centre is suspended." }, 403);
-    const { user, tenantId, tenant } = guard;
+    const { user, tenantId } = guard;
 
     const parsed = createSchema.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return json({ error: "Please check the order details." }, 400);
+    if (!parsed.success) return json({ error: "Please check the sale details." }, 400);
     const d = parsed.data;
 
-    let staff: { id: string; name: string } | null = null;
-    if (d.assignedStaffId) {
-      staff = await findStaff(tenantId, d.assignedStaffId);
-      if (!staff) return json({ error: "That staff member is not available." }, 400);
-    }
-
     const db = getCentreDb();
-    const plan = await db
-      .prepare("SELECT months, days, order_limit FROM plans WHERE id = ?")
-      .bind(tenant.current_plan_id)
-      .first<{ months: number; days: number; order_limit: number }>();
-    const limit = plan?.order_limit ?? 0;
     const now = new Date().toISOString();
-    const window = orderWindow(plan?.months ?? 0, plan?.days ?? 0, tenant.subscription_expires_at ?? now);
+    const id = `WK${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
 
-    const id = `BK${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
-
-    const statements = [
+    await db.batch([
       db
         .prepare(
           `INSERT INTO orders (
              id, tenant_id, customer_name, customer_mobile, vehicle_type, brand, model, registration_no, year,
-             service, service_date, amount, notes, status, source, pickup_lat, pickup_lng, pickup_address,
-             assigned_staff_id, supervised_by, created_by_id, created_by_name, created_by_role,
-             created_at, updated_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'centre', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-           WHERE ? = 0 OR (
-             SELECT COUNT(*) FROM orders
-             WHERE tenant_id = ? AND status NOT IN ('cancelled', 'rejected') AND created_at >= ? AND created_at < ?
-           ) < ?`
+             service, service_date, amount, notes, status, source, created_by_id, created_by_name, created_by_role,
+             completed_by_id, completed_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', 'centre', ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           id, tenantId, d.customer.name, d.customer.mobile, d.vehicle.type, d.vehicle.brand, d.vehicle.model,
           d.vehicle.registrationNo, d.vehicle.year ?? null, d.service, d.date, d.amount, d.notes || null,
-          staff ? "driver_assigned" : "pending", d.pickup?.lat ?? null, d.pickup?.lng ?? null,
-          d.pickup?.address ?? null, staff?.id ?? null,
-          user.role === "manager" ? user.id : null, user.id, user.name, user.role, now, now,
-          limit, tenantId, window.from, window.to, limit
+          user.id, user.name, user.role, user.id, now, now, now
         ),
-      eventStatement(db, id, user, now, "Order created"),
-    ];
-    if (staff) statements.push(eventStatement(db, id, user, now, `Assigned to ${staff.name}`));
+      eventStatement(db, id, user, now, "Walk-in sale recorded"),
+    ]);
 
-    const [inserted] = await db.batch(statements);
-    if (!inserted.meta.changes) {
-      return json({ error: "You have used all the orders in your plan for this month." }, 409);
-    }
     return json({ id }, 201);
   } catch (err) {
     return serverError("createCentreOrder failed", err);
