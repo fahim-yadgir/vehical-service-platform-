@@ -1,0 +1,56 @@
+/* Login pages (customer, centre and admin): light orange + white + deep teal. Applies only inside .login-theme. */
+.login-theme {
+  color-scheme: light;
+  --teal: #0f4c4a;
+  --text: #173b39;
+  --muted: #5f706e;
+  --border: #fbe0c8;
+  --color-white: #ffffff;
+  --color-slate-200: #fbe0c8;
+  --color-slate-950: #0f4c4a;
+  background: #fff8f1;
+  color: var(--text);
+}
+.login-theme .card { background: #fff; border-color: var(--border); box-shadow: 0 8px 24px rgba(15, 76, 74, .08); backdrop-filter: none; }
+.login-theme .login-card { border-top: 4px solid var(--teal); animation: login-rise .5s ease-out backwards; }
+.login-theme h1, .login-theme h2 { color: var(--teal); }
+.login-theme h1 span { color: #f97316; }
+.login-theme .login-teal { color: var(--teal); }
+.login-theme .input { background: #fff; border-color: #f3cba8; color: var(--text); }
+.login-theme .input:focus { border-color: #f97316; box-shadow: 0 0 0 3px rgba(249, 115, 22, .18); }
+.login-theme .btn-primary { background: var(--teal); color: #fff; box-shadow: none; }
+.login-theme .btn-primary:hover { background: #0b3a38; }
+.login-theme .btn:active { transform: scale(.97); }
+.login-theme :is(a, button):focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.login-theme .login-car { animation: login-drive .8s .15s cubic-bezier(.2, .8, .2, 1) backwards; }
+.login-theme .login-list li { animation: login-rise .45s ease-out backwards; }
+.login-theme .login-list li:nth-child(1) { animation-delay: .15s; }
+.login-theme .login-list li:nth-child(2) { animation-delay: .3s; }
+.login-theme .login-list li:nth-child(3) { animation-delay: .45s; }
+@keyframes login-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes login-drive { from { opacity: 0; transform: translateX(-42px); } }
+@media (prefers-reduced-motion: reduce) {
+  .login-theme *, .login-theme *::before, .login-theme *::after { animation: none !important; transition: none !important; }
+}
+/* Stay light when the device is in dark mode */
+@media (prefers-color-scheme: dark) {
+  body:has(.login-theme) { background: #fff8f1; }
+  .login-theme .bg-white { background-color: #fff; }
+  .login-theme .bg-orange-50 { background-color: var(--color-orange-50); }
+  .login-theme .bg-rose-50 { background-color: var(--color-rose-50); }
+  .login-theme .text-slate-600 { color: var(--color-slate-600); }
+  .login-theme .text-slate-700 { color: var(--color-slate-700); }
+  .login-theme .text-orange-600 { color: var(--color-orange-600); }
+  .login-theme .text-orange-700 { color: var(--color-orange-700); }
+  .login-theme .text-rose-700 { color: var(--color-rose-700); }
+  .login-theme .border-slate-200 { border-color: var(--border); }
+}
+/* Flat surfaces, thin borders, very little shadow */
+.login-theme .card { border-radius: 16px; box-shadow: none; }
+.login-theme .login-panel { background: var(--teal); color: #fff; }
+.login-theme .login-panel h1 { color: #fff; }
+.login-theme .login-list li { border-top: 1px solid rgba(255, 255, 255, .18); }
+.login-theme .input { min-height: 48px; border-radius: 8px; font-size: 16px; } /* 16px stops iPhone zoom on focus */
+.login-theme .btn { min-height: 48px; border-radius: 8px; }
+.login-theme button[aria-label$="password"] { display: grid; place-items: center; width: 44px; height: 44px; right: 2px; }
+.login-theme .input.pr-11 { padding-right: 48px; } /* keeps typed password clear of the eye button */

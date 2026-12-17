@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import Button from "../ui/Button";
 import { vehicleLabel, type NewRates, type RateItem, type RateVehicle } from "../../lib/ownerRates";
@@ -26,6 +26,9 @@ type Props = {
 
 const validPrice = (value: string) => value !== "" && Number.isInteger(Number(value));
 
+// 16px stops iPhone from zooming in when an input is focused.
+const noZoom = { fontSize: 16 };
+
 /** A modal to add a rate (a price for each vehicle category) or edit one saved rate. */
 export default function RateForm({ title, initial, presetName = "", suggestions, existing, onAdd, onSave, onClose }: Props) {
   const [name, setName] = useState(initial?.name ?? presetName);
@@ -35,6 +38,8 @@ export default function RateForm({ title, initial, presetName = "", suggestions,
   const [errors, setErrors] = useState<{ name?: string; prices?: string }>({});
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const pricesRef = useRef<HTMLDivElement>(null);
 
   const close = () => {
     if (!saving) onClose();
@@ -49,15 +54,29 @@ export default function RateForm({ title, initial, presetName = "", suggestions,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saving, onClose]);
 
+  useEffect(() => {
+    // Stop the page behind from scrolling.
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // Auto focus only with a mouse, so phones don't open the keyboard at once.
+    if (window.matchMedia("(pointer: fine)").matches) nameRef.current?.focus();
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
   const ticked = VEHICLE_CATEGORIES.filter((c) => prices[c] !== undefined);
 
-  const toggle = (c: RateVehicle) =>
+  const toggle = (c: RateVehicle) => {
     setPrices((p) => {
       const next = { ...p };
       if (next[c] === undefined) next[c] = "";
       else delete next[c];
       return next;
     });
+    setErrors({});
+    setFormError("");
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -77,7 +96,12 @@ export default function RateForm({ title, initial, presetName = "", suggestions,
     else if (ticked.some((c) => !validPrice(prices[c] ?? ""))) next.prices = "Enter a price in whole rupees for every ticked category (0 for free).";
     setErrors(next);
     setFormError("");
-    if (next.name || next.prices) return;
+    if (next.name || next.prices) {
+      // Bring the first problem into view.
+      if (next.name) nameRef.current?.focus();
+      else pricesRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      return;
+    }
 
     setSaving(true);
     try {
@@ -99,45 +123,55 @@ export default function RateForm({ title, initial, presetName = "", suggestions,
   };
 
   return (
-    <div className="overlay-safe fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="rate-form-title" className="my-8 w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
-        <div className="mb-5 flex items-start justify-between gap-3">
-          <div>
-            <h2 id="rate-form-title" className="text-xl font-black text-slate-900">{initial ? "Edit rate" : "Add rate"}</h2>
-            <p className="mt-1 text-sm text-slate-500">{title}</p>
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rate-form-title"
+        className={`flex max-h-[calc(100dvh-var(--sat,0px)-0.5rem)] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl ${initial ? "sm:max-w-lg" : "sm:max-w-2xl"}`}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <h2 id="rate-form-title" className="text-lg font-black text-slate-900 sm:text-xl">{initial ? "Edit rate" : "Add rate"}</h2>
+            <p className="break-words text-sm text-slate-500">{title}</p>
           </div>
-          <button type="button" onClick={close} disabled={saving} aria-label="Close" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"><X size={18} /></button>
+          <button type="button" onClick={close} disabled={saving} aria-label="Close" className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50">
+            <X size={20} />
+          </button>
         </div>
 
-        <form onSubmit={submit} noValidate className="space-y-5">
-          <label className="block space-y-2">
-            <span className="text-sm font-bold text-slate-700">Name</span>
-            <input value={name} list="rate-names" autoFocus onChange={(e) => { setName(e.target.value); setErrors({ ...errors, name: undefined }); setFormError(""); }} className="input" aria-invalid={!!errors.name} placeholder="e.g. Oil Change" />
-            <datalist id="rate-names">{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
-            {errors.name && <span role="alert" className="block text-xs font-semibold text-rose-600">{errors.name}</span>}
-          </label>
+        <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+            <label className="block space-y-2">
+              <span className="text-sm font-bold text-slate-700">Name</span>
+              <input ref={nameRef} value={name} list="rate-names" style={noZoom} onChange={(e) => { setName(e.target.value); setErrors({ ...errors, name: undefined }); setFormError(""); }} className="input min-h-12" aria-invalid={!!errors.name} placeholder="e.g. Oil Change" />
+              <datalist id="rate-names">{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
+              {errors.name && <span role="alert" className="block text-xs font-semibold text-rose-600">{errors.name}</span>}
+            </label>
 
-          <div className="space-y-2">
-            <span className="text-sm font-bold text-slate-700">{initial ? "Vehicle category" : "Price for each vehicle category"}</span>
-            {!initial && <p className="text-xs text-slate-500">Tick every category you service and enter its price.</p>}
+            <div ref={pricesRef} className="space-y-2">
+              <span className="text-sm font-bold text-slate-700">{initial ? "Vehicle category" : "Price for each vehicle category"}</span>
+              {!initial && <p className="text-xs text-slate-500">Tick every category you service and enter its price.</p>}
 
-            <div className="space-y-2">
-              {(initial ? [initial.vehicle] : VEHICLE_CATEGORIES).map((c) => {
-                const on = prices[c] !== undefined;
-                const info = CATEGORY_INFO[c];
-                return (
-                  <div key={c} className={`rounded-xl border p-3 ${on ? "border-orange-300 bg-orange-50/50" : "border-slate-200"}`}>
-                    <div className="flex items-center justify-between gap-3">
+              <div className={`grid items-start gap-2 ${initial ? "" : "sm:grid-cols-2"}`}>
+                {(initial ? [initial.vehicle] : VEHICLE_CATEGORIES).map((c) => {
+                  const on = prices[c] !== undefined;
+                  const info = CATEGORY_INFO[c];
+                  return (
+                    <div key={c} className={`min-w-0 rounded-xl border p-3 ${on ? "border-orange-300 bg-orange-50/50" : "border-slate-200"}`}>
                       <button
                         type="button"
                         role="checkbox"
                         aria-checked={on}
                         disabled={!!initial}
-                        onClick={() => { toggle(c); setErrors({ ...errors, prices: undefined, name: undefined }); setFormError(""); }}
-                        className="flex min-h-11 flex-1 items-center gap-3 text-left"
+                        onClick={() => toggle(c)}
+                        className="flex min-h-11 w-full items-center gap-3 text-left"
                       >
-                        <span className={`grid size-5 place-items-center rounded border text-xs font-black ${on ? "border-orange-500 bg-orange-500 text-white" : "border-slate-300"}`}>{on ? "✓" : ""}</span>
-                        <span>
+                        <span className={`grid size-5 shrink-0 place-items-center rounded border text-xs font-black ${on ? "border-orange-500 bg-orange-500 text-white" : "border-slate-300"}`}>{on ? "✓" : ""}</span>
+                        <span className="min-w-0">
                           <span className="block text-sm font-bold text-slate-900">{info.emoji} {vehicleLabel(c)}</span>
                           <span className="block text-xs text-slate-500">{info.summary}</span>
                         </span>
@@ -148,32 +182,34 @@ export default function RateForm({ title, initial, presetName = "", suggestions,
                           inputMode="numeric"
                           maxLength={7}
                           placeholder="₹ price"
+                          style={noZoom}
                           value={prices[c] ?? ""}
                           onChange={(e) => { setPrices((p) => ({ ...p, [c]: e.target.value.replace(/\D/g, "").slice(0, 7) })); setErrors({ ...errors, prices: undefined }); setFormError(""); }}
-                          className="input min-h-11 w-28 shrink-0"
+                          className="input mt-2 min-h-11"
                         />
                       )}
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+              {errors.prices && <span role="alert" className="block text-xs font-semibold text-rose-600">{errors.prices}</span>}
             </div>
-            {errors.prices && <span role="alert" className="block text-xs font-semibold text-rose-600">{errors.prices}</span>}
+
+            <label className="block space-y-2">
+              <span className="text-sm font-bold text-slate-700">Note (optional)</span>
+              {/* Server 200 characters tak leta hai */}
+              <input maxLength={200} value={note} style={noZoom} onChange={(e) => { setNote(e.target.value); setFormError(""); }} className="input min-h-12" placeholder="e.g. Includes filter and engine oil" />
+            </label>
           </div>
 
-          <label className="block space-y-2">
-            <span className="text-sm font-bold text-slate-700">Note (optional)</span>
-            {/* Server 200 characters tak leta hai */}
-            <input maxLength={200} value={note} onChange={(e) => { setNote(e.target.value); setFormError(""); }} className="input" placeholder="e.g. Includes filter and engine oil" />
-          </label>
-
-          {formError && (
-            <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{formError}</p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" loading={saving}>{initial ? "Save changes" : "Add rate"}</Button>
-            <button type="button" onClick={close} disabled={saving} className="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50">Cancel</button>
+          <div className="border-t border-slate-200 px-4 pt-3 pb-[max(0.75rem,var(--sab,0px))] sm:px-6">
+            {formError && (
+              <p role="alert" className="mb-3 rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{formError}</p>
+            )}
+            <div className="flex gap-2 sm:justify-end">
+              <button type="button" onClick={close} disabled={saving} className="min-h-12 flex-1 rounded-lg border border-slate-300 px-5 text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50 sm:flex-none">Cancel</button>
+              <Button type="submit" loading={saving} className="min-h-12 flex-1 sm:flex-none">{initial ? "Save changes" : "Add rate"}</Button>
+            </div>
           </div>
         </form>
       </div>
