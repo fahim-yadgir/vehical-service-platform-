@@ -3,42 +3,43 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import Button from "../ui/Button";
-import { vehicleLabel, vehiclesOverlap, type RateItem, type RateVehicle } from "../../lib/ownerRates";
+import { vehicleLabel, type NewRates, type RateItem, type RateVehicle } from "../../lib/ownerRates";
+import { CATEGORY_INFO, VEHICLE_CATEGORIES } from "../../lib/vehicleCategories";
 import { useBackHandler } from "@/lib/native/backStack";
 
 type Props = {
   /** What kind of rate this is, for the heading. */
   title: string;
-  /** The rate being edited, or null when adding a new one. */
+  /** The rate being edited (one name + one category), or null when adding new ones. */
   initial: RateItem | null;
   /** Name to start with when adding from a suggestion. */
   presetName?: string;
   suggestions: string[];
-  /** Other rates in the same list, to stop two rates covering the same work and vehicle. */
+  /** Other rates in the same list, to stop the same work being added twice for a category. */
   existing: RateItem[];
-  /** Saves the rate on the server. Throws with a readable message when it fails; the form then stays open and shows it. */
+  /** Adds a new service with a price for each ticked category. Throws a readable message on failure. */
+  onAdd: (input: NewRates) => Promise<unknown>;
+  /** Saves changes to one existing rate. Throws a readable message on failure. */
   onSave: (rate: RateItem) => Promise<unknown>;
   onClose: () => void;
 };
 
-const VEHICLES: RateVehicle[] = ["Car", "Bike", "Both"];
+const validPrice = (value: string) => value !== "" && Number.isInteger(Number(value));
 
-/** A modal to add one rate or edit a saved one: name, vehicle type, price and note. */
-export default function RateForm({ title, initial, presetName = "", suggestions, existing, onSave, onClose }: Props) {
+/** A modal to add a rate (a price for each vehicle category) or edit one saved rate. */
+export default function RateForm({ title, initial, presetName = "", suggestions, existing, onAdd, onSave, onClose }: Props) {
   const [name, setName] = useState(initial?.name ?? presetName);
-  const [vehicle, setVehicle] = useState<RateVehicle>(initial?.vehicle ?? "Car");
-  const [price, setPrice] = useState(initial ? String(initial.price) : "");
+  // Add: har category ka price. Edit: sirf us rate ki category.
+  const [prices, setPrices] = useState<Partial<Record<RateVehicle, string>>>(initial ? { [initial.vehicle]: String(initial.price) } : {});
   const [note, setNote] = useState(initial?.note ?? "");
-  const [errors, setErrors] = useState<{ name?: string; price?: string }>({});
+  const [errors, setErrors] = useState<{ name?: string; prices?: string }>({});
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Save chal rahi ho to modal band nahi hota, taaki response ka error dikhaya ja sake.
   const close = () => {
     if (!saving) onClose();
   };
 
-  // Back button handler for mobile native apps
   useBackHandler(true, close);
 
   useEffect(() => {
@@ -48,28 +49,49 @@ export default function RateForm({ title, initial, presetName = "", suggestions,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saving, onClose]);
 
+  const ticked = VEHICLE_CATEGORIES.filter((c) => prices[c] !== undefined);
+
+  const toggle = (c: RateVehicle) =>
+    setPrices((p) => {
+      const next = { ...p };
+      if (next[c] === undefined) next[c] = "";
+      else delete next[c];
+      return next;
+    });
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (saving) return; // double click par do baar save nahi
+    if (saving) return;
 
     const trimmed = name.trim();
     const next: typeof errors = {};
     if (!trimmed) next.name = "Enter a name.";
     else if (trimmed.length > 60) next.name = "Use 60 characters or fewer.";
-    else if (existing.some((r) => r.id !== initial?.id && r.name.toLowerCase() === trimmed.toLowerCase() && vehiclesOverlap(r.vehicle, vehicle))) {
-      next.name = "You already have this rate for that vehicle type. Edit it instead.";
+    else {
+      const clash = ticked.find((c) =>
+        existing.some((r) => r.id !== initial?.id && r.name.toLowerCase() === trimmed.toLowerCase() && r.vehicle === c),
+      );
+      if (clash) next.name = `You already have this rate for ${vehicleLabel(clash)}. Edit it instead.`;
     }
-    if (price === "") next.price = "Enter a price (0 for free).";
-    else if (!Number.isInteger(Number(price))) next.price = "Enter the price in whole rupees.";
+    if (ticked.length === 0) next.prices = "Tick at least one vehicle category.";
+    else if (ticked.some((c) => !validPrice(prices[c] ?? ""))) next.prices = "Enter a price in whole rupees for every ticked category (0 for free).";
     setErrors(next);
     setFormError("");
-    if (next.name || next.price) return;
+    if (next.name || next.prices) return;
 
     setSaving(true);
     try {
-      await onSave({ id: initial?.id ?? Math.random().toString(36).slice(2, 10), name: trimmed, vehicle, price: Number(price), note: note.trim() || undefined });
+      if (initial) {
+        const only = ticked[0];
+        await onSave({ id: initial.id, name: trimmed, vehicle: only, price: Number(prices[only]), note: note.trim() || undefined });
+      } else {
+        await onAdd({
+          name: trimmed,
+          note: note.trim() || undefined,
+          prices: ticked.map((vehicle) => ({ vehicle, price: Number(prices[vehicle]) })),
+        });
+      }
     } catch (err) {
-      // Server ka error (jaise duplicate rate) form ke andar dikhao, modal khula rahe.
       setFormError(err instanceof Error ? err.message : "Could not save the rate. Please try again.");
     } finally {
       setSaving(false);
@@ -96,33 +118,53 @@ export default function RateForm({ title, initial, presetName = "", suggestions,
           </label>
 
           <div className="space-y-2">
-            <span id="vehicle-label" className="text-sm font-bold text-slate-700">Vehicle type</span>
-            <div role="radiogroup" aria-labelledby="vehicle-label" className="grid gap-2 sm:grid-cols-3">
-              {VEHICLES.map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="radio"
-                  aria-checked={vehicle === v}
-                  onClick={() => { setVehicle(v); setErrors({ ...errors, name: undefined }); setFormError(""); }}
-                  className={`rounded-xl border px-3 py-2.5 text-sm font-bold transition ${vehicle === v ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}
-                >
-                  {v === "Car" ? "🚗 " : v === "Bike" ? "🏍️ " : ""}{vehicleLabel[v]}
-                </button>
-              ))}
-            </div>
-          </div>
+            <span className="text-sm font-bold text-slate-700">{initial ? "Vehicle category" : "Price for each vehicle category"}</span>
+            {!initial && <p className="text-xs text-slate-500">Tick every category you service and enter its price.</p>}
 
-          <label className="block space-y-2">
-            <span className="text-sm font-bold text-slate-700">Price (₹)</span>
-            <input maxLength={12} value={price} onChange={(e) => { setPrice(e.target.value.replace(/\D/g, "").slice(0, 7)); setErrors({ ...errors, price: undefined }); setFormError(""); }} className="input" inputMode="numeric" aria-invalid={!!errors.price} placeholder="799" />
-            {errors.price && <span role="alert" className="block text-xs font-semibold text-rose-600">{errors.price}</span>}
-          </label>
+            <div className="space-y-2">
+              {(initial ? [initial.vehicle] : VEHICLE_CATEGORIES).map((c) => {
+                const on = prices[c] !== undefined;
+                const info = CATEGORY_INFO[c];
+                return (
+                  <div key={c} className={`rounded-xl border p-3 ${on ? "border-orange-300 bg-orange-50/50" : "border-slate-200"}`}>
+                    <div className="flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={on}
+                        disabled={!!initial}
+                        onClick={() => { toggle(c); setErrors({ ...errors, prices: undefined, name: undefined }); setFormError(""); }}
+                        className="flex min-h-11 flex-1 items-center gap-3 text-left"
+                      >
+                        <span className={`grid size-5 place-items-center rounded border text-xs font-black ${on ? "border-orange-500 bg-orange-500 text-white" : "border-slate-300"}`}>{on ? "✓" : ""}</span>
+                        <span>
+                          <span className="block text-sm font-bold text-slate-900">{info.emoji} {vehicleLabel(c)}</span>
+                          <span className="block text-xs text-slate-500">{info.summary}</span>
+                        </span>
+                      </button>
+                      {on && (
+                        <input
+                          aria-label={`Price for ${info.label} in rupees`}
+                          inputMode="numeric"
+                          maxLength={7}
+                          placeholder="₹ price"
+                          value={prices[c] ?? ""}
+                          onChange={(e) => { setPrices((p) => ({ ...p, [c]: e.target.value.replace(/\D/g, "").slice(0, 7) })); setErrors({ ...errors, prices: undefined }); setFormError(""); }}
+                          className="input min-h-11 w-28 shrink-0"
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {errors.prices && <span role="alert" className="block text-xs font-semibold text-rose-600">{errors.prices}</span>}
+          </div>
 
           <label className="block space-y-2">
             <span className="text-sm font-bold text-slate-700">Note (optional)</span>
             {/* Server 200 characters tak leta hai */}
-            <input maxLength={200} value={note} onChange={(e) => { setNote(e.target.value); setFormError(""); }} className="input" placeholder="e.g. Includes filter and 3.5 L engine oil" />
+            <input maxLength={200} value={note} onChange={(e) => { setNote(e.target.value); setFormError(""); }} className="input" placeholder="e.g. Includes filter and engine oil" />
           </label>
 
           {formError && (

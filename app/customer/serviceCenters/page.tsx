@@ -17,6 +17,7 @@ import {
   type Filters,
 } from "@/components/customer/ServiceCenterFilters";
 import { liveServiceOptions, useLiveCenters } from "@/lib/liveCenters";
+import { CATEGORY_INFO, VEHICLE_CATEGORIES, isVehicleCategory, type VehicleCategory } from "@/lib/vehicleCategories";
 import { distanceKm } from "@/lib/geo";
 import {
   DEFAULT_LOCATION,
@@ -53,6 +54,11 @@ function ServiceCentersList() {
     ...defaultFilters,
     service: params.get("service") ?? "all",
   });
+  // Gaadi ki category ka filter: sirf wahi centres jo is category ke service rate rakhte hain.
+  const [category, setCategory] = useState<VehicleCategory | "all">(() => {
+    const fromUrl = params.get("category");
+    return isVehicleCategory(fromUrl) ? fromUrl : "all";
+  });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
 
@@ -66,7 +72,8 @@ function ServiceCentersList() {
   const results = useMemo(() => {
     const byService = centers.filter(
       (c) =>
-        filters.service === "all" || c.services.includes(filters.service)
+        (filters.service === "all" || c.services.includes(filters.service)) &&
+        (category === "all" || c.categories.includes(category))
     );
 
     if (!useNearby) {
@@ -94,7 +101,7 @@ function ServiceCentersList() {
           (a.distance ?? 0) - (z.distance ?? 0)
         : (a.distance ?? 0) - (z.distance ?? 0))
     );
-  }, [centers, location, filters, useNearby]);
+  }, [centers, location, filters, useNearby, category]);
 
   if (!ready)
     return <Topbar title="Service Centers" subtitle="Loading…" />;
@@ -201,6 +208,29 @@ function ServiceCentersList() {
             </div>
           </div>
         </section>
+
+        {/* Vehicle category */}
+        <div
+          className="-mx-1 flex max-w-full gap-2 overflow-x-auto px-1 pb-1"
+          role="group"
+          aria-label="Vehicle type"
+        >
+          {(["all", ...VEHICLE_CATEGORIES] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={category === k}
+              onClick={() => setCategory(k)}
+              className={`min-h-11 shrink-0 rounded-full border px-4 text-sm font-bold ${
+                category === k
+                  ? "border-slate-950 bg-slate-950 text-white"
+                  : "border-slate-200 bg-white text-slate-700"
+              }`}
+            >
+              {k === "all" ? "All vehicles" : `${CATEGORY_INFO[k].emoji} ${CATEGORY_INFO[k].label}`}
+            </button>
+          ))}
+        </div>
 
         {/* Filters */}
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3 overflow-hidden">

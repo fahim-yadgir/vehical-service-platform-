@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getCentreDb } from "@/backend/db";
 import { requireRole } from "@/backend/utils/authGuard";
+import { VEHICLE_CATEGORIES } from "@/lib/vehicleCategories";
 import { loadProofs } from "@/backend/utils/proofs";
 import type { SessionUser } from "@/backend/utils/session";
 
@@ -101,7 +102,7 @@ export async function listOrders(request: NextRequest): Promise<NextResponse> {
       tenantId: o.tenant_id,
       customer: { name: o.customer_name, mobile: o.customer_mobile },
       vehicle: {
-        type: o.vehicle_type, brand: o.brand, model: o.model,
+        type: o.vehicle_type, category: o.vehicle_category, brand: o.brand, model: o.model,
         registrationNo: o.registration_no, year: o.year ?? undefined,
       },
       service: o.service,
@@ -144,7 +145,8 @@ const createSchema = z.object({
     mobile: z.string().regex(/^[6-9]\d{9}$/),
   }),
   vehicle: z.object({
-    type: z.string().trim().min(1).max(30),
+    category: z.enum(VEHICLE_CATEGORIES),
+    type: z.string().trim().min(1).max(40),
     brand: z.string().trim().min(1).max(32),
     model: z.string().trim().min(1).max(32),
     registrationNo: z.string().trim().regex(/^[A-Z0-9-]{4,15}$/),
@@ -187,13 +189,13 @@ export async function createCentreOrder(request: NextRequest): Promise<NextRespo
       db
         .prepare(
           `INSERT INTO orders (
-             id, tenant_id, customer_name, customer_mobile, vehicle_type, brand, model, registration_no, year,
+             id, tenant_id, customer_name, customer_mobile, vehicle_type, vehicle_category, brand, model, registration_no, year,
              service, service_date, amount, notes, status, source, created_by_id, created_by_name, created_by_role,
              completed_by_id, completed_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', 'centre', ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', 'centre', ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
-          id, tenantId, d.customer.name, d.customer.mobile, d.vehicle.type, d.vehicle.brand, d.vehicle.model,
+          id, tenantId, d.customer.name, d.customer.mobile, d.vehicle.type, d.vehicle.category, d.vehicle.brand, d.vehicle.model,
           d.vehicle.registrationNo, d.vehicle.year ?? null, d.service, d.date, d.amount, d.notes || null,
           user.id, user.name, user.role, user.id, now, now, now
         ),

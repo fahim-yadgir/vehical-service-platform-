@@ -8,7 +8,7 @@ import Badge from "../../../components/ui/Badge";
 import RateForm from "../../../components/owner/RateForm";
 import CenterCharges, { type ChargeRow } from "../../../components/customer/CenterCharges";
 import { useOwnerSubscription } from "../../../lib/ownerTenant";
-import type { VehicleKind } from "../../../lib/serviceCenterProfiles";
+import { CATEGORY_INFO, VEHICLE_CATEGORIES, type VehicleCategory } from "../../../lib/vehicleCategories";
 import { serviceOptions } from "../../../lib/serviceCenters";
 import { useLiveCenters } from "../../../lib/liveCenters";
 import {
@@ -18,9 +18,9 @@ import {
   rateLabel,
   useOwnerRates,
   vehicleLabel,
+  type NewRates,
   type RateGroup,
   type RateItem,
-  type RateVehicle,
 } from "../../../lib/ownerRates";
 
 type Editing = { group: RateGroup; rate: RateItem | null; presetName?: string };
@@ -28,7 +28,7 @@ type Editing = { group: RateGroup; rate: RateItem | null; presetName?: string };
 const copy: Record<RateGroup, { title: string; hint: string; empty: string; add: string; suggestions: string[] }> = {
   services: {
     title: "Service rates",
-    hint: "Fixed price for each service, per vehicle type. Customers see these on your service centre page.",
+    hint: "Fixed price for each service, separately for each vehicle category. Customers see these on your service centre page.",
     empty: "No service rates yet. Add your first one or pick from the suggestions.",
     add: "Add service rate",
     suggestions: serviceOptions,
@@ -42,33 +42,41 @@ const copy: Record<RateGroup, { title: string; hint: string; empty: string; add:
   },
 };
 
-const vehicleTone: Record<RateVehicle, "blue" | "yellow" | "gray"> = {
-  Car: "blue",
+const vehicleTone: Record<VehicleCategory, "blue" | "yellow" | "green" | "gray" | "red"> = {
   Bike: "yellow",
-  Both: "gray",
+  Auto: "green",
+  Car: "blue",
+  Pickup: "gray",
+  Truck: "red",
+  Bus: "gray",
 };
 
 export default function MyRates() {
   const sub = useOwnerSubscription();
   const tenant = sub?.tenant;
-  const { rates, loaded, error: loadError, saveRate, removeRate, mutate } = useOwnerRates(tenant?.id);
+  const { rates, loaded, error: loadError, addRates, saveRate, removeRate, mutate } = useOwnerRates(tenant?.id);
   const data = rates ?? emptyRates;
 
   const [editing, setEditing] = useState<Editing | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [previewKind, setPreviewKind] = useState<VehicleKind>("Car");
+  const [pickedKind, setPickedKind] = useState<VehicleCategory | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   // State for rate delete confirmation popup
   const [rateToDelete, setRateToDelete] = useState<{ group: RateGroup; rate: RateItem } | null>(null);
 
   // Errors yahan nahi pakde jaate: agar save fail ho to ye throw karta hai aur RateForm use form ke andar dikhata hai.
-  async function handleSaveRate(group: RateGroup, rate: RateItem) {
-    const exists = data[group].some((r) => r.id === rate.id);
-    const saved = await saveRate(group, rate);
+  async function handleAddRates(group: RateGroup, input: NewRates) {
+    await addRates(group, input);
     setEditing(null);
-    setNotice(`${saved.name} (${vehicleLabel[saved.vehicle]}) ${exists ? "updated" : "added"}.`);
+    setNotice(`${input.name} added for ${input.prices.map((p) => CATEGORY_INFO[p.vehicle].label).join(", ")}.`);
+  }
+
+  async function handleSaveRate(rate: RateItem) {
+    const saved = await saveRate(rate);
+    setEditing(null);
+    setNotice(`${saved.name} (${vehicleLabel(saved.vehicle)}) updated.`);
   }
 
   async function confirmDeleteRate() {
@@ -78,7 +86,7 @@ export default function MyRates() {
     setErrorMsg(null);
     try {
       await removeRate(rate.id);
-      setNotice(`${rate.name} (${vehicleLabel[rate.vehicle]}) deleted.`);
+      setNotice(`${rate.name} (${vehicleLabel(rate.vehicle)}) deleted.`);
       setRateToDelete(null);
     } catch (err) {
       setRateToDelete(null);
@@ -92,7 +100,12 @@ export default function MyRates() {
   const { centers: liveCenters } = useLiveCenters();
   const onCustomerList = liveCenters.some((c) => c.id === centerId);
 
-  /** Rows exactly as the customer page lists them for the chosen vehicle type. */
+  // Preview me wahi categories jinke rate owner ne daale hain (koi nahi to saari).
+  const rateKinds = VEHICLE_CATEGORIES.filter((k) => [...data.services, ...data.facilities].some((r) => r.vehicle === k));
+  const previewKinds = rateKinds.length ? rateKinds : VEHICLE_CATEGORIES;
+  const previewKind = pickedKind && previewKinds.includes(pickedKind) ? pickedKind : previewKinds[0];
+
+  /** Rows exactly as the customer page lists them for the chosen vehicle category. */
   const preview = (group: RateGroup): ChargeRow[] =>
     data[group]
       .filter((r) => rateAppliesTo(r, previewKind))
@@ -100,7 +113,10 @@ export default function MyRates() {
 
   const section = (group: RateGroup) => {
     const c = copy[group];
-    const list = data[group];
+    // Naam ke hisaab se saath, phir category ke kram me.
+    const list = [...data[group]].sort(
+      (x, y) => x.name.localeCompare(y.name) || VEHICLE_CATEGORIES.indexOf(x.vehicle) - VEHICLE_CATEGORIES.indexOf(y.vehicle),
+    );
     const used = new Set(list.map((r) => r.name.toLowerCase()));
     const suggestions = c.suggestions.filter((s) => !used.has(s.toLowerCase()));
     return (
@@ -137,7 +153,7 @@ export default function MyRates() {
               <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2 font-bold text-slate-900">
-                    {r.name} <Badge tone={vehicleTone[r.vehicle]}>{vehicleLabel[r.vehicle]}</Badge>
+                    {r.name} <Badge tone={vehicleTone[r.vehicle]}>{vehicleLabel(r.vehicle)}</Badge>
                   </p>
                   {r.note && <p className="mt-0.5 text-xs text-slate-500">{r.note}</p>}
                 </div>
@@ -149,7 +165,7 @@ export default function MyRates() {
                       setErrorMsg(null);
                       setEditing({ group, rate: r });
                     }}
-                    aria-label={`Edit ${r.name}, ${vehicleLabel[r.vehicle]}`}
+                    aria-label={`Edit ${r.name}, ${vehicleLabel(r.vehicle)}`}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
                     <Pencil size={14} /> Edit
@@ -160,7 +176,7 @@ export default function MyRates() {
                       setErrorMsg(null);
                       setRateToDelete({ group, rate: r });
                     }}
-                    aria-label={`Delete ${r.name}, ${vehicleLabel[r.vehicle]}`}
+                    aria-label={`Delete ${r.name}, ${vehicleLabel(r.vehicle)}`}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50"
                   >
                     <Trash2 size={14} /> Delete
@@ -279,17 +295,18 @@ export default function MyRates() {
             <CenterCharges
               stacked
               kind={previewKind}
-              onKindChange={setPreviewKind}
+              kinds={previewKinds}
+              onKindChange={setPickedKind}
               services={preview("services")}
               facilities={preview("facilities")}
               servicesEmpty={
                 data.services.length
-                  ? `No ${previewKind === "Car" ? "car" : "bike"} service rates yet.`
+                  ? `No ${CATEGORY_INFO[previewKind].label.toLowerCase()} service rates yet.`
                   : "No service rates yet. Customers see standard starting prices."
               }
               facilitiesEmpty={
                 data.facilities.length
-                  ? `No ${previewKind === "Car" ? "car" : "bike"} facility rates yet.`
+                  ? `No ${CATEGORY_INFO[previewKind].label.toLowerCase()} facility rates yet.`
                   : "No facility rates yet. Customers see standard starting prices."
               }
             />
@@ -304,7 +321,8 @@ export default function MyRates() {
           presetName={editing.presetName}
           suggestions={copy[editing.group].suggestions}
           existing={data[editing.group]}
-          onSave={(rate) => handleSaveRate(editing.group, rate)}
+          onAdd={(input) => handleAddRates(editing.group, input)}
+          onSave={handleSaveRate}
           onClose={() => setEditing(null)}
         />
       )}

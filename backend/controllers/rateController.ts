@@ -2,21 +2,36 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getCentreDb } from "@/backend/db";
 import { requireRole } from "@/backend/utils/authGuard";
+import { VEHICLE_CATEGORIES, type VehicleCategory } from "@/lib/vehicleCategories";
 
-const MAX_RATES_PER_TENANT = 200;
+const MAX_RATES_PER_TENANT = 300;
 
 const idSchema = z.string().trim().regex(/^[0-9A-Za-z_-]{1,64}$/, "Invalid rate id");
 
-// Ek rate ke fields jo owner badal sakta hai.
-const rateFields = z.object({
-  name: z.string().trim().min(1).max(60),
-  price: z.number().int().min(0).max(10_000_000), // 0 = Free
-  note: z.string().trim().max(200).optional(), // "" ko null bana denge
-  vehicle: z.enum(["Car", "Bike", "Both"]),
+const nameField = z.string().trim().min(1).max(60);
+const noteField = z.string().trim().max(200).optional(); // "" ko null bana denge
+const priceField = z.number().int().min(0).max(10_000_000); // 0 = Free
+const categoryField = z.enum(VEHICLE_CATEGORIES);
+
+// Naya rate: ek naam, aur har chuni hui category ka apna price (jaise Oil Change: Bike 300, Car 800, Truck 2500).
+const createRateSchema = z.object({
+  kind: z.enum(["service", "facility"]),
+  name: nameField,
+  note: noteField,
+  prices: z
+    .array(z.object({ vehicle: categoryField, price: priceField }))
+    .min(1)
+    .max(VEHICLE_CATEGORIES.length)
+    .refine((list) => new Set(list.map((p) => p.vehicle)).size === list.length, "Choose each vehicle type once."),
 });
 
-const createRateSchema = rateFields.extend({ kind: z.enum(["service", "facility"]) });
-const updateRateSchema = rateFields;
+// Purana rate badalna: ek (naam, category) ka ek row.
+const updateRateSchema = z.object({
+  name: nameField,
+  note: noteField,
+  price: priceField,
+  vehicle: categoryField,
+});
 
 type RateRow = {
   id: string;
@@ -24,7 +39,7 @@ type RateRow = {
   name: string;
   price: number;
   note: string | null;
-  vehicle: "Car" | "Bike" | "Both";
+  vehicle: VehicleCategory;
 };
 
 const json = (body: unknown, status = 200) =>
@@ -35,7 +50,9 @@ const serverError = (label: string, err: unknown) => {
   return json({ error: "Something went wrong. Please try again." }, 500);
 };
 
-const DUPLICATE_MESSAGE = "You already have this rate for that vehicle type. Edit it instead.";
+const DUPLICATE_MESSAGE = "You already have this rate for one of those vehicle types. Edit it instead.";
+
+const isDuplicate = (err: unknown) => err instanceof Error && err.message.includes("UNIQUE constraint failed");
 
 // note null ho to key hi nahi bhejte (frontend ka RateItem.note optional hai).
 const mapRate = (r: RateRow) => ({
@@ -80,7 +97,7 @@ export async function listRates(request: NextRequest): Promise<NextResponse> {
   }
 }
 
-/* POST /api/centre/rates  (sirf owner) */
+/* POST /api/centre/rates  (sirf owner). Ek call me ek naam ke liye kai categories ke rate. */
 export async function createRate(request: NextRequest): Promise<NextResponse> {
   try {
     const guard = await requireRole(request, ["owner"]);
@@ -91,7 +108,7 @@ export async function createRate(request: NextRequest): Promise<NextResponse> {
 
     const parsed = createRateSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
-      return json({ error: "Invalid request body", details: z.flattenError(parsed.error) }, 400);
+      return json({ error: parsed.error.issues[0]?.message ?? "Invalid request body", details: z.flattenError(parsed.error) }, 400);
     }
     const data = parsed.data;
     const db = getCentreDb();
@@ -100,34 +117,28 @@ export async function createRate(request: NextRequest): Promise<NextResponse> {
       .prepare("SELECT COUNT(*) AS n FROM rates WHERE tenant_id = ?")
       .bind(tenantId)
       .first<{ n: number }>();
-    if ((count?.n ?? 0) >= MAX_RATES_PER_TENANT) {
+    if ((count?.n ?? 0) + data.prices.length > MAX_RATES_PER_TENANT) {
       return json({ error: `You can add up to ${MAX_RATES_PER_TENANT} rates.` }, 409);
     }
 
-    const id = crypto.randomUUID();
+    const rows = data.prices.map((p) => ({ id: crypto.randomUUID(), ...p }));
 
-    // Duplicate check aur insert ek hi statement me, taaki do ek saath aayen to bhi dono na ghusein.
-    // Duplicate = same kind me same naam (case-insensitive) aur overlapping vehicle (Both sabse overlap karta hai).
-    const result = await db
-      .prepare(
-        `INSERT INTO rates (id, tenant_id, kind, name, price, note, vehicle)
-         SELECT ?, ?, ?, ?, ?, ?, ?
-         WHERE NOT EXISTS (
-           SELECT 1 FROM rates
-           WHERE tenant_id = ? AND kind = ? AND name = ? COLLATE NOCASE
-             AND (vehicle = 'Both' OR ? = 'Both' OR vehicle = ?)
-         )`
-      )
-      .bind(
-        id, tenantId, data.kind, data.name, data.price, data.note || null, data.vehicle,
-        tenantId, data.kind, data.name, data.vehicle, data.vehicle
-      )
-      .run();
+    try {
+      // Ek batch = ek transaction. Koi bhi category pehle se ho to unique index poore batch ko roak deta hai.
+      await db.batch(
+        rows.map((r) =>
+          db
+            .prepare("INSERT INTO rates (id, tenant_id, kind, name, price, note, vehicle) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .bind(r.id, tenantId, data.kind, data.name, r.price, data.note || null, r.vehicle)
+        )
+      );
+    } catch (err) {
+      if (isDuplicate(err)) return json({ error: DUPLICATE_MESSAGE }, 409);
+      throw err;
+    }
 
-    if (!result.meta.changes) return json({ error: DUPLICATE_MESSAGE }, 409);
-
-    const rate = await findRate(db, tenantId, id);
-    return json({ rate: rate ? mapRate(rate) : null }, 201);
+    const created = await Promise.all(rows.map((r) => findRate(db, tenantId, r.id)));
+    return json({ rates: created.filter((r): r is RateRow => !!r).map(mapRate) }, 201);
   } catch (err) {
     return serverError("createRate failed", err);
   }
@@ -152,30 +163,19 @@ export async function updateRate(request: NextRequest, id: string): Promise<Next
     const data = parsed.data;
     const db = getCentreDb();
 
-    // WHERE me tenant_id: doosre centre ka rate kabhi nahi badlega. Duplicate check bhi isi statement me.
-    const result = await db
-      .prepare(
-        `UPDATE rates SET name = ?, price = ?, note = ?, vehicle = ?
-         WHERE id = ? AND tenant_id = ?
-           AND NOT EXISTS (
-             SELECT 1 FROM rates other
-             WHERE other.tenant_id = rates.tenant_id AND other.kind = rates.kind AND other.id != rates.id
-               AND other.name = ? COLLATE NOCASE
-               AND (other.vehicle = 'Both' OR ? = 'Both' OR other.vehicle = ?)
-           )`
-      )
-      .bind(
-        data.name, data.price, data.note || null, data.vehicle,
-        parsedId.data, tenantId,
-        data.name, data.vehicle, data.vehicle
-      )
-      .run();
-
-    if (!result.meta.changes) {
-      // Ya to rate mila hi nahi, ya duplicate hai. Alag karke sahi message do.
-      const exists = await findRate(db, tenantId, parsedId.data);
-      return exists ? json({ error: DUPLICATE_MESSAGE }, 409) : json({ error: "Rate not found" }, 404);
+    // WHERE me tenant_id: doosre centre ka rate kabhi nahi badlega. Duplicate ko unique index rokta hai.
+    let changes = 0;
+    try {
+      const result = await db
+        .prepare("UPDATE rates SET name = ?, price = ?, note = ?, vehicle = ? WHERE id = ? AND tenant_id = ?")
+        .bind(data.name, data.price, data.note || null, data.vehicle, parsedId.data, tenantId)
+        .run();
+      changes = result.meta.changes;
+    } catch (err) {
+      if (isDuplicate(err)) return json({ error: DUPLICATE_MESSAGE }, 409);
+      throw err;
     }
+    if (!changes) return json({ error: "Rate not found" }, 404);
 
     const rate = await findRate(db, tenantId, parsedId.data);
     return json({ rate: rate ? mapRate(rate) : null });

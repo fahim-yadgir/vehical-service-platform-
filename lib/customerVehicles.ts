@@ -1,9 +1,11 @@
 "use client";
 import useSWR from "swr";
 import type { Order } from "./orders";
+import type { VehicleCategory } from "./vehicleCategories";
 
 export type CustomerVehicle = {
   id: string;
+  category: VehicleCategory;
   brand: string;
   model: string;
   type: string;
@@ -16,6 +18,7 @@ export type CustomerVehicle = {
 };
 
 export type NewVehicle = {
+  category: VehicleCategory;
   type: string;
   brand: string;
   model: string;

@@ -49,7 +49,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(
+  url: string,
+  init?: RequestInit
+): Promise<T> {
   const res = await fetch(url, {
     ...init,
     cache: "no-store",
@@ -58,10 +61,16 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
       ...((init?.headers as Record<string, string> | undefined) ?? {}),
     },
   });
+
   const data: unknown = await res.json().catch(() => ({}));
+
   if (!res.ok) {
-    const message = (data as { error?: string }).error ?? `Request failed (${res.status}).`;
+    const message =
+      (data as { error?: string }).error ??
+      `Request failed (${res.status}).`;
+
     throw new ApiError(message, res.status);
   }
+
   return data as T;
 }

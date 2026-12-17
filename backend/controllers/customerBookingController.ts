@@ -41,6 +41,7 @@ type OrderRow = {
   customer_name: string;
   customer_mobile: string;
   vehicle_type: string;
+  vehicle_category: string;
   brand: string;
   model: string;
   registration_no: string;
@@ -127,6 +128,7 @@ export async function listBookings(request: NextRequest): Promise<NextResponse> 
       customer: { name: o.customer_name, mobile: o.customer_mobile },
       vehicle: {
         type: o.vehicle_type,
+        category: o.vehicle_category,
         brand: o.brand,
         model: o.model,
         registrationNo: o.registration_no,
@@ -201,19 +203,18 @@ export async function createBooking(request: NextRequest): Promise<NextResponse>
 
     const vehicle = await getCustomerDb()
       .prepare(
-        `SELECT type, brand, model, registration_no, year FROM vehicles WHERE id = ? AND customer_id = ?`
+        `SELECT category, type, brand, model, registration_no, year FROM vehicles WHERE id = ? AND customer_id = ?`
       )
       .bind(b.vehicleId, customer.id)
-      .first<{ type: string; brand: string; model: string; registration_no: string; year: number | null }>();
+      .first<{ category: string; type: string; brand: string; model: string; registration_no: string; year: number | null }>();
     if (!vehicle) return json({ error: "Choose your vehicle." }, 400);
 
     // Price hamesha server se, client se nahi.
-    const kind = /bike|scooter|motorcycle/i.test(vehicle.type) ? "Bike" : "Car";
     const rate = await db
       .prepare(
-        `SELECT name, price FROM rates WHERE id = ? AND tenant_id = ? AND kind = 'service' AND vehicle IN (?, 'Both')`
+        `SELECT name, price FROM rates WHERE id = ? AND tenant_id = ? AND kind = 'service' AND vehicle = ?`
       )
-      .bind(b.rateId, centre.id, kind)
+      .bind(b.rateId, centre.id, vehicle.category)
       .first<{ name: string; price: number }>();
     if (!rate) return json({ error: "Choose a service." }, 400);
 
@@ -243,11 +244,11 @@ export async function createBooking(request: NextRequest): Promise<NextResponse>
       db
         .prepare(
           `INSERT INTO orders (
-             id, tenant_id, customer_id, customer_name, customer_mobile, vehicle_id, vehicle_type, brand, model,
+             id, tenant_id, customer_id, customer_name, customer_mobile, vehicle_id, vehicle_type, vehicle_category, brand, model,
              registration_no, year, service, service_date, time_slot, amount, notes, status, source,
              pickup_lat, pickup_lng, pickup_address, created_by_id, created_by_name, created_by_role,
              created_at, updated_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', 'customer',
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', 'customer',
              ?, ?, ?, ?, ?, 'customer', ?, ?
            WHERE ? = 0 OR (
              SELECT COUNT(*) FROM orders
@@ -255,7 +256,7 @@ export async function createBooking(request: NextRequest): Promise<NextResponse>
            ) < ?`
         )
         .bind(
-          id, centre.id, customer.id, customer.name, customer.mobile, b.vehicleId, vehicle.type, vehicle.brand,
+          id, centre.id, customer.id, customer.name, customer.mobile, b.vehicleId, vehicle.type, vehicle.category, vehicle.brand,
           vehicle.model, vehicle.registration_no, vehicle.year, rate.name, b.date, b.time, rate.price,
           b.notes || null, b.pickup.lat, b.pickup.lng, b.pickup.address, customer.id, customer.name, now, now,
           limit, centre.id, window.from, window.to, limit

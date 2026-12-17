@@ -35,6 +35,7 @@ import {
   type Preset,
   type Range as DateRange,
 } from "../../../lib/revenue";
+import { CATEGORY_INFO, VEHICLE_CATEGORIES, type VehicleCategory } from "../../../lib/vehicleCategories";
 
 const PRESET_LABELS: Record<Preset, string> = {
   thisMonth: "This month",
@@ -45,7 +46,7 @@ const PRESET_LABELS: Record<Preset, string> = {
   custom: "Custom range",
 };
 
-type Kind = "Car" | "Bike";
+type Kind = VehicleCategory;
 type Source = "customer" | "centre";
 /** One completed order as a revenue entry. `plan` of Payment holds the service name. */
 type Sale = Payment & { kind: Kind; source: Source };
@@ -55,7 +56,6 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MAX_DAILY_POINTS = 62;
 const TICK = { fontSize: 12, fill: "#64748b" };
 
-const kindOf = (vehicleType: string): Kind => (/bike|scooter|motorcycle/i.test(vehicleType) ? "Bike" : "Car");
 const parseDay = (s: string) => {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, m - 1, d);
@@ -151,7 +151,7 @@ export default function OwnerRevenue() {
           plan: o.service,
           amount: o.amount,
           date: ymd(new Date(o.completedBy?.at ?? o.createdBy.at)),
-          kind: kindOf(o.vehicle.type),
+          kind: o.vehicle.category ?? "Car",
           source: o.source ?? "customer",
         })),
     [allOrders, tenantId],
@@ -234,9 +234,12 @@ export default function OwnerRevenue() {
             <label className="block space-y-2">
               <span className="text-sm font-bold text-slate-700">Vehicle</span>
               <select className="input" value={kind} onChange={(e) => setKind(e.target.value as "all" | Kind)}>
-                <option value="all">Cars and bikes</option>
-                <option value="Car">Cars</option>
-                <option value="Bike">Bikes</option>
+                <option value="all">All vehicles</option>
+                {VEHICLE_CATEGORIES.map((k) => (
+                  <option key={k} value={k}>
+                    {CATEGORY_INFO[k].label}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="block space-y-2">

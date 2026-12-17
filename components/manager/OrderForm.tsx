@@ -2,10 +2,12 @@
 
 import { useState, type ReactNode } from "react";
 import type { RateItem } from "../../lib/ownerRates";
+import VehicleTypeFields from "../vehicle/VehicleTypeFields";
+import { OTHER_SUBTYPE, type VehicleCategory } from "../../lib/vehicleCategories";
 
 export type OrderFormData = {
   customer: { name: string; mobile: string };
-  vehicle: { type: string; brand: string; model: string; registrationNo: string; year?: number };
+  vehicle: { category: VehicleCategory; type: string; brand: string; model: string; registrationNo: string; year?: number };
   service: string;
   date: string;
   amount: number;
@@ -33,7 +35,7 @@ export default function OrderForm({
   onSubmit: (data: OrderFormData) => void;
 }) {
   const [f, setF] = useState({
-    name: "", mobile: "", type: "Car", brand: "", model: "", registration: "", year: "",
+    name: "", mobile: "", category: "" as VehicleCategory | "", type: "", brand: "", model: "", registration: "", year: "",
     serviceId: "", customService: "", amount: "", date: today(), notes: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -56,6 +58,8 @@ export default function OrderForm({
     const e: Record<string, string> = {};
     if (f.name.trim().length < 2) e.name = "Enter the customer's name";
     if (!/^[6-9]\d{9}$/.test(f.mobile)) e.mobile = "Enter a 10-digit mobile number";
+    if (!f.category) e.type = "Choose the vehicle category";
+    else if (!f.type || f.type === OTHER_SUBTYPE) e.type = "Choose the vehicle type";
     if (!f.brand.trim()) e.brand = "Enter the brand";
     if (!f.model.trim()) e.model = "Enter the model";
     if (!/^[A-Z0-9-]{4,15}$/.test(registration)) e.registration = "Enter a valid registration number";
@@ -68,7 +72,7 @@ export default function OrderForm({
 
     onSubmit({
       customer: { name: f.name.trim(), mobile: f.mobile },
-      vehicle: { type: f.type, brand: f.brand.trim(), model: f.model.trim(), registrationNo: registration, year },
+      vehicle: { category: f.category as VehicleCategory, type: f.type, brand: f.brand.trim(), model: f.model.trim(), registrationNo: registration, year },
       service,
       date: f.date, // yyyy-mm-dd, server isi format me leta hai
       amount,
@@ -91,13 +95,14 @@ export default function OrderForm({
 
       <section className="grid gap-4 sm:grid-cols-2">
         <b className="sm:col-span-2">Vehicle</b>
-        <Field label="Type">
-          <select className="input" value={f.type} onChange={(e) => set("type", e.target.value)}>
-            <option>Car</option>
-            <option>Bike</option>
-            <option>Scooter</option>
-          </select>
-        </Field>
+        <div className="sm:col-span-2">
+          <VehicleTypeFields
+            category={f.category}
+            subType={f.type}
+            onChange={({ category, subType }) => setF((p) => ({ ...p, category, type: subType }))}
+          />
+          {errors.type && <span className="mt-1 block text-xs font-semibold text-red-600">{errors.type}</span>}
+        </div>
         <Field label="Registration number" error={errors.registration}>
           <input className="input uppercase" value={f.registration}
             onChange={(e) => set("registration", e.target.value)} />
@@ -152,4 +157,4 @@ export default function OrderForm({
       </button>
     </div>
   );
-} 
+}
